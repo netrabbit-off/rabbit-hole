@@ -83,13 +83,13 @@ func (r *Repository) RenameItem(id string, newFilename string) {
 	}
 }
 
-func (r *Repository) MoveItem(id string, newPath string) {
+func (r *Repository) MoveItem(id string, newPath string) error {
 	log.Println("MoveItem called:", id, newPath)
 	item := r.DB[id]
 	itemPath := item.Path
 	r.DB[id].Path = newPath
 	if item.Type == "file" {
-		return
+		return nil
 	}
 
 	files := r.GetFiles()
@@ -100,4 +100,6 @@ func (r *Repository) MoveItem(id string, newPath string) {
 			r.MoveItem(i.ID, newPath+item.Name+"/")
 		}
 	}
+
+	return nil
 }

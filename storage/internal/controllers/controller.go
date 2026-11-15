@@ -130,8 +130,19 @@ func (c *Controller) RenameFileHandler(w http.ResponseWriter, r *http.Request) {
 
 	c.repo.RenameItem(file.ID, newFilename)
 	w.WriteHeader(http.StatusNoContent)
+}
 
-	return
+func (c *Controller) MoveHandler(w http.ResponseWriter, r *http.Request) {
+	var file *models.File
+	if err := json.NewDecoder(r.Body).Decode(&file); err != nil {
+		w.WriteHeader(http.StatusBadRequest)
+		w.Write([]byte(err.Error()))
+	}
+	if err := c.repo.MoveItem(file.ID, file.Path); err != nil {
+		w.WriteHeader(http.StatusInternalServerError)
+		w.Write([]byte(err.Error()))
+	}
+	w.WriteHeader(http.StatusNoContent)
 }
 
 func (c *Controller) DeleteFileHandler(w http.ResponseWriter, r *http.Request) {

@@ -40,6 +40,7 @@ func main() {
 	})
 
 	r.Get("/files", controller.GetFilesHandler)
+	r.Post("/move", controller.MoveHandler)
 	r.Post("/upload", controller.UploadHandler)
 	r.Post("/rename", controller.RenameFileHandler)
 	r.Post("/delete", controller.DeleteFileHandler)
