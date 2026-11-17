@@ -23,9 +23,31 @@ func GetController(userRepo *repository.UserRepository, tokenRepo *repository.To
 
 func (c *Controller) RegisterHandler(w http.ResponseWriter, r *http.Request) {
 	user := &models.User{}
-	if err := json.NewDecoder(r.Body).Decode(user); err != nil {
+	req := &models.Request{}
+	if err := json.NewDecoder(r.Body).Decode(req); err != nil {
 		w.WriteHeader(http.StatusBadRequest)
 		w.Write([]byte("Error"))
+		return
+	}
+	user.Login = req.Login
+	user.Password = req.Password
+
+	if req.InviteCode != "123" {
+		res, _ := json.Marshal(&models.Response{
+			Error:   "invalid_invite",
+			Message: "Неправильный инвайт-код",
+		})
+		w.WriteHeader(http.StatusForbidden)
+		w.Write(res)
+		return
+	}
+	if c.userRepo.Exist(user.Login) {
+		res, _ := json.Marshal(&models.Response{
+			Error:   "login_taken",
+			Message: "Такой логин уже занят",
+		})
+		w.WriteHeader(http.StatusConflict)
+		w.Write(res)
 		return
 	}
 
