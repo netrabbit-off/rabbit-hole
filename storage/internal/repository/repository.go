@@ -5,6 +5,7 @@ import (
 	"log"
 	"maps"
 	"slices"
+	"strings"
 
 	"github.com/netrabbit-off/rabbit-hole/pkg/helpers"
 	"github.com/netrabbit-off/rabbit-hole/pkg/models"
@@ -73,12 +74,21 @@ func (r *Repository) RenameItem(id string, newFilename string) {
 		return
 	}
 
+	// FIX: у детей path хранится без хвостового слеша ("/122"), а не "/122/".
+	// Поэтому oldPrefix/newPrefix — без добавления "/".
+	oldPrefix := item.Path + itemName
+	newPrefix := item.Path + newFilename
+
 	files := r.GetFiles()
 	log.Println("  files count:", len(files))
 	for _, i := range files {
-		log.Println(i.Path, item.Path+itemName+"/", item.Path+newFilename+"/")
-		if i.Path == item.Path+itemName+"/" {
-			r.MoveItem(i.ID, item.Path+newFilename+"/")
+		log.Println(i.Path, oldPrefix, newPrefix)
+		// FIX: точное совпадение или граница сегмента (oldPrefix + "/"),
+		// чтобы "/1222" не считался ребёнком "/122".
+		if i.Path == oldPrefix {
+			r.DB[i.ID].Path = newPrefix
+		} else if strings.HasPrefix(i.Path, oldPrefix+"/") {
+			r.DB[i.ID].Path = newPrefix + strings.TrimPrefix(i.Path, oldPrefix)
 		}
 	}
 }
@@ -87,17 +97,22 @@ func (r *Repository) MoveItem(id string, newPath string) error {
 	log.Println("MoveItem called:", id, newPath)
 	item := r.DB[id]
 	itemPath := item.Path
+	oldFullPath := itemPath + item.Name // FIX: без хвостового
 	r.DB[id].Path = newPath
 	if item.Type == "file" {
 		return nil
 	}
 
+	newFullPath := newPath + item.Name // FIX: без хвостового
+
 	files := r.GetFiles()
 	log.Println("  files count:", len(files))
 	for _, i := range files {
-		log.Println(i.Path, itemPath+item.Name+"/", newPath+item.Name+"/")
-		if i.Path == itemPath+item.Name+"/" {
-			r.MoveItem(i.ID, newPath+item.Name+"/")
+		log.Println(i.Path, oldFullPath, newFullPath)
+		if i.Path == oldFullPath {
+			r.DB[i.ID].Path = newFullPath
+		} else if strings.HasPrefix(i.Path, oldFullPath+"/") {
+			r.DB[i.ID].Path = newFullPath + strings.TrimPrefix(i.Path, oldFullPath)
 		}
 	}
 

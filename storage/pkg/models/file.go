@@ -10,3 +10,16 @@ type File struct {
 	Content    string `json:"content"`
 	Type       string `json:"type"`
 }
+
+type FileRequest struct {
+	Name string `json:"name"`
+	Size int64  `json:"size"`
+	Path string `json:"path"`
+	Mime string `json:"mime"`
+}
+
+type FileResponse struct {
+	FileID    string `json:"file_id"`
+	UploadURL string `json:"upload_url"`
+	ObjectKey string `json:"object_key"`
+}

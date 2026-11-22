@@ -2,8 +2,10 @@ package controllers
 
 import (
 	"encoding/json"
+	"fmt"
 	"io"
 	"net/http"
+	"net/url"
 	"os"
 	"path/filepath"
 
@@ -32,41 +34,26 @@ func (c *Controller) GetFilesHandler(w http.ResponseWriter, r *http.Request) {
 	}
 }
 
-func (c *Controller) UploadHandler(w http.ResponseWriter, r *http.Request) {
+func (c *Controller) UploadRequestHandler(w http.ResponseWriter, r *http.Request) {
+	fileReq := &models.FileRequest{}
+	if err := json.NewDecoder(r.Body).Decode(&fileReq); err != nil {
+		w.WriteHeader(http.StatusBadRequest)
+		w.Write([]byte("Error"))
+	}
+
 	id := uuid.NewString()
-	r.ParseMultipartForm(10 << 20)
-	rawFile, handler, err := r.FormFile("file")
-	if err != nil {
-		http.Error(w, "Ошибка получения файла: "+err.Error(), http.StatusBadRequest)
-		return
-	}
-	defer rawFile.Close()
-
-	fileName := handler.Filename
-	path := r.URL.Query().Get("path")
-	dst, err := os.Create(filepath.Join("./data", id))
-	if err != nil {
-		http.Error(w, "Не удалось сохранить файл: "+err.Error(), http.StatusInternalServerError)
-		return
-	}
-	defer dst.Close()
-
-	// 4. Копируем содержимое загруженного файла в созданный файл
-	if _, err := io.Copy(dst, rawFile); err != nil {
-		http.Error(w, err.Error(), http.StatusInternalServerError)
-		return
-	}
-
-	size := handler.Size
 	// save file in database
-	if err := c.repo.CreateFile(id, fileName, path, "file", size); err != nil {
+	if err := c.repo.CreateFile(id, fileReq.Name, fileReq.Path, "file", fileReq.Size); err != nil {
 		w.WriteHeader(http.StatusInternalServerError)
 		w.Write([]byte(err.Error()))
 		return
 	}
 
-	// form response content
-	res, err := json.Marshal(map[string]string{"id": id})
+	res, err := json.Marshal(&models.FileResponse{
+		FileID:    id,
+		UploadURL: fmt.Sprintf("http://77.91.66.163:8088/upload?id=%v", url.QueryEscape(id)),
+		ObjectKey: "cloud/data/" + id,
+	})
 	if err != nil {
 		w.WriteHeader(http.StatusInternalServerError)
 		w.Write([]byte(err.Error()))
@@ -75,6 +62,38 @@ func (c *Controller) UploadHandler(w http.ResponseWriter, r *http.Request) {
 
 	w.WriteHeader(http.StatusOK)
 	w.Write([]byte(res))
+}
+
+func (c *Controller) UploadConfirmHandler(w http.ResponseWriter, r *http.Request) {
+	w.WriteHeader(http.StatusOK)
+}
+
+func (c *Controller) UploadHandler(w http.ResponseWriter, r *http.Request) {
+	if r.Method != http.MethodPut {
+		http.Error(w, "method not allowed", http.StatusMethodNotAllowed)
+		return
+	}
+
+	fileId := r.URL.Query().Get("id")
+	if fileId == "" {
+		http.Error(w, "missing id", http.StatusBadRequest)
+		return
+	}
+
+	// читаем тело целиком в файл ./data/<fileId>
+	dst, err := os.Create(filepath.Join("./data", fileId))
+	if err != nil {
+		http.Error(w, err.Error(), http.StatusInternalServerError)
+		return
+	}
+	defer dst.Close()
+
+	if _, err := io.Copy(dst, r.Body); err != nil {
+		http.Error(w, err.Error(), http.StatusInternalServerError)
+		return
+	}
+
+	w.WriteHeader(http.StatusOK)
 }
 
 func (c *Controller) CreateFolderHandler(w http.ResponseWriter, r *http.Request) {

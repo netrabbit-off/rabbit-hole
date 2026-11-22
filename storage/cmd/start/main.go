@@ -7,7 +7,6 @@ import (
 	"github.com/go-chi/chi/v5"
 	"github.com/go-chi/cors"
 	"github.com/netrabbit-off/rabbit-hole/internal/controllers"
-	"github.com/netrabbit-off/rabbit-hole/internal/middleware"
 	"github.com/netrabbit-off/rabbit-hole/internal/repository"
 	"github.com/netrabbit-off/rabbit-hole/pkg/models"
 )
@@ -24,7 +23,7 @@ func main() {
 		AllowCredentials: false,
 		MaxAge:           300, // Maximum value not ignored by any of major browsers
 	}))
-	r.Use(middleware.AuthMiddleware)
+	// r.Use(middleware.AuthMiddleware)
 
 	repo := repository.NewRepository(map[string]*models.File{})
 	controller := controllers.NewController(repo)
@@ -40,11 +39,16 @@ func main() {
 	})
 
 	r.Get("/files", controller.GetFilesHandler)
+	r.Get("/files/{id}/download", controller.GetFileHandler)
+
+	r.Put("/upload", controller.UploadHandler)
+	r.Post("/upload/confirm", controller.UploadConfirmHandler)
+	r.Post("/upload/request", controller.UploadRequestHandler)
+
 	r.Post("/move", controller.MoveHandler)
-	r.Post("/upload", controller.UploadHandler)
 	r.Post("/rename", controller.RenameFileHandler)
 	r.Post("/delete", controller.DeleteFileHandler)
-	r.Get("/files/{id}/download", controller.GetFileHandler)
+
 	r.Post("/create_folder", controller.CreateFolderHandler)
 
 	http.ListenAndServe(":8088", r)
