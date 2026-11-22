@@ -126,6 +126,15 @@ func (c *Controller) CreateFolderHandler(w http.ResponseWriter, r *http.Request)
 	w.Write([]byte(res))
 }
 
+func (c *Controller) GetFileRequestHandler(w http.ResponseWriter, r *http.Request) {
+	id := chi.URLParam(r, "id")
+	res, _ := json.Marshal(&models.DownloadResponse{
+		DownloadURL: fmt.Sprintf("http://77.91.66.163:8088/files/%v/download", url.QueryEscape(id)),
+	})
+	w.WriteHeader(http.StatusOK)
+	w.Write([]byte(res))
+}
+
 func (c *Controller) GetFileHandler(w http.ResponseWriter, r *http.Request) {
 	id := chi.URLParam(r, "id")
 	http.ServeFile(w, r, "data/"+id)

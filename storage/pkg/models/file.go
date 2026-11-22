@@ -23,3 +23,7 @@ type FileResponse struct {
 	UploadURL string `json:"upload_url"`
 	ObjectKey string `json:"object_key"`
 }
+
+type DownloadResponse struct {
+	DownloadURL string `json:"download_url"`
+}
