@@ -23,6 +23,24 @@ func NewController(repo *repository.Repository) *Controller {
 	return &Controller{repo: repo}
 }
 
+func (c *Controller) GetStorageHandler(w http.ResponseWriter, r *http.Request) {
+	total := 10 * 1024 * 1024
+	used := 0
+	for _, i := range c.repo.GetFiles() {
+		used += int(i.Size)
+	}
+	free := total - used
+
+	res, _ := json.Marshal(map[string]any{
+		"total": total,
+		"used":  used,
+		"free":  free,
+	})
+
+	w.WriteHeader(http.StatusOK)
+	w.Write(res)
+}
+
 func (c *Controller) GetFilesHandler(w http.ResponseWriter, r *http.Request) {
 	if res, err := json.Marshal(map[string]any{"error": false, "data": c.repo.GetFiles()}); err != nil {
 		w.WriteHeader(http.StatusInternalServerError)

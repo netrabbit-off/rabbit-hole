@@ -38,6 +38,8 @@ func main() {
 		w.Write(res)
 	})
 
+	r.Get("/storage", controller.GetStorageHandler)
+
 	r.Get("/files", controller.GetFilesHandler)
 	r.Get("/files/{id}/download/request", controller.GetFileRequestHandler)
 	r.Get("/files/{id}/download", controller.GetFileHandler)
