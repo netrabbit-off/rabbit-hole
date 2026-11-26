@@ -59,6 +59,23 @@ func (c *Controller) UploadRequestHandler(w http.ResponseWriter, r *http.Request
 		w.Write([]byte("Error"))
 	}
 
+	total := 10 * 1024 * 1024
+	used := 0
+	for _, i := range c.repo.GetFiles() {
+		used += int(i.Size)
+	}
+	free := total - used
+
+	if fileReq.Size > int64(free) {
+		res, _ := json.Marshal(map[string]string{
+			"error":   "storage_full",
+			"message": "Недостаточно места в хранилище",
+		})
+		w.WriteHeader(http.StatusBadRequest)
+		w.Write(res)
+		return
+	}
+
 	id := uuid.NewString()
 	// save file in database
 	if err := c.repo.CreateFile(id, fileReq.Name, fileReq.Path, "file", fileReq.Size); err != nil {
