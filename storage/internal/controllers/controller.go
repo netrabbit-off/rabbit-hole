@@ -24,10 +24,10 @@ func NewController(repo *repository.Repository) *Controller {
 }
 
 func (c *Controller) GetStorageHandler(w http.ResponseWriter, r *http.Request) {
-	total := 10 * 1024 * 1024
-	used := 0
+	total := int64(10 * 1024 * 1024)
+	used := int64(0)
 	for _, i := range c.repo.GetFiles() {
-		used += int(i.Size)
+		used += i.Size
 	}
 	free := total - used
 
