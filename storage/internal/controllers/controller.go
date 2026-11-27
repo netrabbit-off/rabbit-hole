@@ -59,14 +59,14 @@ func (c *Controller) UploadRequestHandler(w http.ResponseWriter, r *http.Request
 		w.Write([]byte("Error"))
 	}
 
-	total := 10 * 1024 * 1024
-	used := 0
+	total := int64(10 * 1024 * 1024)
+	used := int64(0)
 	for _, i := range c.repo.GetFiles() {
-		used += int(i.Size)
+		used += i.Size
 	}
 	free := total - used
 
-	if fileReq.Size > int64(free) {
+	if fileReq.Size > free {
 		res, _ := json.Marshal(map[string]string{
 			"error":   "storage_full",
 			"message": "Недостаточно места в хранилище",
