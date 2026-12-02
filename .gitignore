@@ -1,3 +1,6 @@
+storage/.env
+auth/.env
+
 storage/data
 storage/main
 auth/main

@@ -2,37 +2,66 @@ package main
 
 import (
 	"encoding/json"
+	"log"
 	"net/http"
+	"os"
 
+	"github.com/aws/aws-sdk-go-v2/aws"
+	"github.com/aws/aws-sdk-go-v2/credentials"
+	"github.com/aws/aws-sdk-go-v2/service/s3"
 	"github.com/go-chi/chi/v5"
 	"github.com/go-chi/cors"
+	"github.com/joho/godotenv"
 	"github.com/netrabbit-off/rabbit-hole/internal/controllers"
+	"github.com/netrabbit-off/rabbit-hole/internal/middleware"
 	"github.com/netrabbit-off/rabbit-hole/internal/repository"
 	"github.com/netrabbit-off/rabbit-hole/pkg/models"
 )
 
 func main() {
+	// .env не обязателен: в проде переменные обычно заданы окружением.
+	if err := godotenv.Load(); err != nil {
+		log.Printf("[env] .env not loaded: %v (using process env)", err)
+	}
+
+	keyID := mustEnv("S3_KEY_ID")
+	secret := mustEnv("S3_SECRET")
+	bucket := mustEnv("S3_BUCKET")
+	region := envOr("S3_REGION", "ru-central1")
+	endpoint := envOr("S3_ENDPOINT", "https://storage.yandexcloud.net")
+	port := envOr("PORT", "8088")
+
 	r := chi.NewRouter()
 	r.Use(cors.Handler(cors.Options{
-		// AllowedOrigins:   []string{"https://foo.com"}, // Use this to allow specific origin hosts
-		AllowedOrigins: []string{"https://*", "http://*"},
-		// AllowOriginFunc:  func(r *http.Request, origin string) bool { return true },
+		AllowedOrigins:   []string{"https://*", "http://*"},
 		AllowedMethods:   []string{"GET", "POST", "PUT", "DELETE", "OPTIONS"},
 		AllowedHeaders:   []string{"Accept", "Authorization", "Content-Type", "X-CSRF-Token"},
 		ExposedHeaders:   []string{"Link"},
 		AllowCredentials: false,
-		MaxAge:           300, // Maximum value not ignored by any of major browsers
+		MaxAge:           300,
 	}))
-	// r.Use(middleware.AuthMiddleware)
+	r.Use(middleware.AuthMiddleware)
 
-	repo := repository.NewRepository(map[string]*models.File{})
+	cfg := aws.Config{
+		Region:      region,
+		Credentials: credentials.NewStaticCredentialsProvider(keyID, secret, ""),
+	}
+	s3Client := s3.NewFromConfig(cfg, func(o *s3.Options) {
+		o.BaseEndpoint = aws.String(endpoint)
+		o.UsePathStyle = true
+	})
+
+	repo := repository.NewRepository(
+		map[string]*models.File{},
+		s3Client,
+		bucket,
+	)
 	controller := controllers.NewController(repo)
 
 	r.Get("/ping", func(w http.ResponseWriter, r *http.Request) {
 		res, err := json.Marshal(repo.DB)
 		if err != nil {
-			w.WriteHeader(http.StatusInternalServerError)
-			w.Write([]byte(err.Error()))
+			http.Error(w, err.Error(), http.StatusInternalServerError)
 			return
 		}
 		w.Write(res)
@@ -51,8 +80,25 @@ func main() {
 	r.Post("/move", controller.MoveHandler)
 	r.Post("/rename", controller.RenameFileHandler)
 	r.Post("/delete", controller.DeleteFileHandler)
-
 	r.Post("/create_folder", controller.CreateFolderHandler)
 
-	http.ListenAndServe(":8088", r)
+	log.Printf("[main] listening on :%s bucket=%q endpoint=%q", port, bucket, endpoint)
+	if err := http.ListenAndServe(":"+port, r); err != nil {
+		log.Fatalf("[main] server error: %v", err)
+	}
+}
+
+func mustEnv(key string) string {
+	v := os.Getenv(key)
+	if v == "" {
+		log.Fatalf("[env] required variable %s is not set", key)
+	}
+	return v
+}
+
+func envOr(key, def string) string {
+	if v := os.Getenv(key); v != "" {
+		return v
+	}
+	return def
 }
