@@ -11,11 +11,12 @@ import (
 )
 
 type Controller struct {
-	repo *repository.Repository
+	repo    *repository.Repository
+	baseURL string
 }
 
-func NewController(repo *repository.Repository) *Controller {
-	return &Controller{repo: repo}
+func NewController(repo *repository.Repository, baseURL string) *Controller {
+	return &Controller{repo: repo, baseURL: baseURL}
 }
 
 func (c *Controller) GetStorageHandler(w http.ResponseWriter, r *http.Request) {

@@ -40,7 +40,6 @@ func main() {
 		AllowCredentials: false,
 		MaxAge:           300,
 	}))
-	r.Use(middleware.AuthMiddleware)
 
 	cfg := aws.Config{
 		Region:      region,
@@ -56,7 +55,7 @@ func main() {
 		s3Client,
 		bucket,
 	)
-	controller := controllers.NewController(repo)
+	controller := controllers.NewController(repo, "http://77.91.66.163:8088")
 
 	r.Get("/ping", func(w http.ResponseWriter, r *http.Request) {
 		res, err := json.Marshal(repo.DB)
@@ -66,22 +65,30 @@ func main() {
 		}
 		w.Write(res)
 	})
+	// Под auth (middleware проверяет пользователя):
+	r.Group(func(r chi.Router) {
+		r.Use(middleware.AuthMiddleware)
+		r.Get("/folders/{id}/download/zip/request", controller.FolderZipRequestHandler)
 
-	r.Get("/storage", controller.GetStorageHandler)
+		r.Get("/storage", controller.GetStorageHandler)
 
-	r.Get("/files", controller.GetFilesHandler)
-	r.Get("/files/{id}/download/request", controller.GetFileRequestHandler)
-	r.Get("/files/{id}/download", controller.GetFileHandler)
+		r.Get("/files", controller.GetFilesHandler)
+		r.Get("/folders/{id}/download/zip", controller.DownloadFolderZipHandler)
+		r.Get("/files/{id}/download/request", controller.GetFileRequestHandler)
+		r.Get("/files/{id}/download", controller.GetFileHandler)
 
-	r.Put("/upload", controller.UploadHandler)
-	r.Post("/upload/confirm", controller.UploadConfirmHandler)
-	r.Post("/upload/request", controller.UploadRequestHandler)
+		r.Put("/upload", controller.UploadHandler)
+		r.Post("/upload/confirm", controller.UploadConfirmHandler)
+		r.Post("/upload/request", controller.UploadRequestHandler)
 
-	r.Post("/move", controller.MoveHandler)
-	r.Post("/rename", controller.RenameFileHandler)
-	r.Post("/delete", controller.DeleteFileHandler)
-	r.Post("/create_folder", controller.CreateFolderHandler)
+		r.Post("/move", controller.MoveHandler)
+		r.Post("/rename", controller.RenameFileHandler)
+		r.Post("/delete", controller.DeleteFileHandler)
+		r.Post("/create_folder", controller.CreateFolderHandler)
+	})
 
+	// Без auth — работает по подписанному токену в query.
+	r.Get("/folders/{id}/download/zip", controller.DownloadFolderZipHandler)
 	log.Printf("[main] listening on :%s bucket=%q endpoint=%q", port, bucket, endpoint)
 	if err := http.ListenAndServe(":"+port, r); err != nil {
 		log.Fatalf("[main] server error: %v", err)
