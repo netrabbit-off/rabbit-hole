@@ -55,7 +55,6 @@ func (r *Repository) PrepareFolderZip(ctx context.Context, folder *models.File) 
 
 	for dk := range seenDirs {
 		rel := strings.TrimPrefix(dk, folderKeyPrefix+"/")
-		rel = strings.TrimSuffix(rel, "/")
 		out = append(out, zipstream.ZipFile{RelPath: rel, IsDir: true})
 	}
 
