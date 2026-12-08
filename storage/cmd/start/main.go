@@ -75,7 +75,6 @@ func main() {
 		r.Get("/files", controller.GetFilesHandler)
 		r.Get("/folders/{id}/download/zip", controller.DownloadFolderZipHandler)
 		r.Get("/files/{id}/download/request", controller.GetFileRequestHandler)
-		r.Get("/files/{id}/download", controller.GetFileHandler)
 
 		r.Put("/upload", controller.UploadHandler)
 		r.Post("/upload/confirm", controller.UploadConfirmHandler)

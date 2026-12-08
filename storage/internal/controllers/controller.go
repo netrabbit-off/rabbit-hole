@@ -156,11 +156,6 @@ func (c *Controller) GetFileRequestHandler(w http.ResponseWriter, r *http.Reques
 	w.Write(res)
 }
 
-// GetFileHandler — прокси больше не нужен.
-func (c *Controller) GetFileHandler(w http.ResponseWriter, r *http.Request) {
-	http.Error(w, "download via presigned URL only", http.StatusGone)
-}
-
 func (c *Controller) RenameFileHandler(w http.ResponseWriter, r *http.Request) {
 	var body *models.File
 	if err := json.NewDecoder(r.Body).Decode(&body); err != nil {
