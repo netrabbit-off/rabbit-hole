@@ -156,6 +156,31 @@ func (c *Controller) GetFileRequestHandler(w http.ResponseWriter, r *http.Reques
 	w.Write(res)
 }
 
+func (c *Controller) GetPublicFileHandler(w http.ResponseWriter, r *http.Request) {
+	id := chi.URLParam(r, "id")
+	file, err := c.repo.GetFile(id)
+	if err != nil {
+		w.WriteHeader(http.StatusNotFound)
+		w.Write([]byte(err.Error()))
+		return
+	}
+
+	if !file.IsPublic {
+		w.WriteHeader(http.StatusNotFound)
+		w.Write([]byte("not found"))
+		return
+	}
+
+	downloadURL, err := c.repo.GetDownloadURL(id)
+	if err != nil {
+		w.WriteHeader(http.StatusNotFound)
+		w.Write([]byte("not found"))
+		return
+	}
+
+	http.Redirect(w, r, downloadURL, http.StatusFound)
+}
+
 func (c *Controller) RenameFileHandler(w http.ResponseWriter, r *http.Request) {
 	var body *models.File
 	if err := json.NewDecoder(r.Body).Decode(&body); err != nil {
@@ -174,6 +199,22 @@ func (c *Controller) RenameFileHandler(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	w.WriteHeader(http.StatusNoContent)
+}
+
+func (c *Controller) ToggleIsPublicHandler(w http.ResponseWriter, r *http.Request) {
+	id := chi.URLParam(r, "id")
+	file, err := c.repo.GetFile(id)
+	if err != nil {
+		w.WriteHeader(http.StatusNotFound)
+		w.Write([]byte("not found"))
+		return
+	}
+
+	if err := c.repo.SetIsPublic(id, !file.IsPublic); err != nil {
+		w.WriteHeader(http.StatusInternalServerError)
+		w.Write([]byte(err.Error()))
+		return
+	}
 }
 
 func (c *Controller) MoveHandler(w http.ResponseWriter, r *http.Request) {

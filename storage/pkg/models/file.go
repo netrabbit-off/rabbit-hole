@@ -9,6 +9,7 @@ type File struct {
 	ModifiedAt string `json:"modifiedAt"`
 	Content    string `json:"content"`
 	Type       string `json:"type"`
+	IsPublic   bool   `json:"is_public"`
 }
 
 type FileRequest struct {

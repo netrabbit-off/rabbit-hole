@@ -84,7 +84,10 @@ func main() {
 		r.Post("/rename", controller.RenameFileHandler)
 		r.Post("/delete", controller.DeleteFileHandler)
 		r.Post("/create_folder", controller.CreateFolderHandler)
+		r.Post("/toggle_public/{id}", controller.ToggleIsPublicHandler)
 	})
+
+	r.Get("/public/files/{id}", controller.GetPublicFileHandler)
 
 	// Без auth — работает по подписанному токену в query.
 	r.Get("/folders/{id}/download/zip", controller.DownloadFolderZipHandler)

@@ -101,17 +101,23 @@ func (r *Repository) GetFiles() []*models.File {
 	return slices.Collect(maps.Values(r.DB))
 }
 
+func (r *Repository) SetIsPublic(id string, newValue bool) error {
+	r.DB[id].IsPublic = newValue
+	return nil
+}
+
 func (r *Repository) CreateFile(id, fileName, path, fileType string, size int64) error {
 	if _, exists := r.DB[id]; exists {
 		return fmt.Errorf("file with id %q already exists", id)
 	}
 	f := &models.File{
-		ID:    id,
-		Name:  fileName,
-		Path:  normalizePath(path), // инвариант: с хвостовым "/"
-		Owner: "root",
-		Size:  size,
-		Type:  fileType,
+		ID:       id,
+		Name:     fileName,
+		Path:     normalizePath(path), // инвариант: с хвостовым "/"
+		Owner:    "root",
+		Size:     size,
+		Type:     fileType,
+		IsPublic: false, // по дефолту файл приватен
 	}
 	r.DB[id] = f
 	r.logDB("CreateFile", f)
