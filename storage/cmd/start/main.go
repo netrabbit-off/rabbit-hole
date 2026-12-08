@@ -84,7 +84,7 @@ func main() {
 		r.Post("/rename", controller.RenameFileHandler)
 		r.Post("/delete", controller.DeleteFileHandler)
 		r.Post("/create_folder", controller.CreateFolderHandler)
-		r.Post("/toggle_public/{id}", controller.ToggleIsPublicHandler)
+		r.Get("/toggle_public/{id}", controller.ToggleIsPublicHandler)
 	})
 
 	r.Get("/public/files/{id}", controller.GetPublicFileHandler)

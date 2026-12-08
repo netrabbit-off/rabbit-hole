@@ -215,6 +215,8 @@ func (c *Controller) ToggleIsPublicHandler(w http.ResponseWriter, r *http.Reques
 		w.Write([]byte(err.Error()))
 		return
 	}
+
+	w.WriteHeader(http.StatusNoContent)
 }
 
 func (c *Controller) MoveHandler(w http.ResponseWriter, r *http.Request) {
