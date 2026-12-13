@@ -29,6 +29,8 @@ func main() {
 	bucket := mustEnv("S3_BUCKET")
 	region := envOr("S3_REGION", "ru-central1")
 	endpoint := envOr("S3_ENDPOINT", "https://storage.yandexcloud.net")
+
+	baseURL := mustEnv("BASE_URL")
 	port := envOr("PORT", "8088")
 
 	r := chi.NewRouter()
@@ -55,7 +57,7 @@ func main() {
 		s3Client,
 		bucket,
 	)
-	controller := controllers.NewController(repo, "http://77.91.66.163:8088")
+	controller := controllers.NewController(repo, baseURL)
 
 	r.Get("/ping", func(w http.ResponseWriter, r *http.Request) {
 		res, err := json.Marshal(repo.DB)
