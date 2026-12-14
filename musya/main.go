@@ -5,21 +5,26 @@ import (
 	"errors"
 	"log"
 	"net/http"
+	"net/url"
 	"os"
 	"path/filepath"
+	"sort"
 	"strconv"
 	"strings"
 	"sync"
 	"time"
 
+	"github.com/dhowden/tag"
 	"github.com/go-chi/chi/v5"
 	"github.com/go-chi/chi/v5/middleware"
 )
 
+var MusicDir = filepath.Join(os.Getenv("HOME"), "disk", "Music")
+
 const (
 	Port      = ":8090"
-	MusicDir  = "~/disk/Music"
-	ServerURL = "http://localhost:8090"
+	ServerURL = "http://10.242.32.63:8090"
+	UserID    = "demo-user"
 )
 
 type Playlist struct {
@@ -40,6 +45,11 @@ type Track struct {
 	File       string `json:"-"`
 }
 
+type Artwork struct {
+	Data     []byte
+	MIMEType string
+}
+
 type FeedbackRequest struct {
 	Value string `json:"value"`
 }
@@ -52,83 +62,203 @@ type PlaybackEventRequest struct {
 type Server struct {
 	mu sync.RWMutex
 
-	playlists      map[string]Playlist
-	tracks         map[string]Track
-	playlistTracks map[string][]string // ← это поле отсутствовало
+	playlists map[string]Playlist
+	tracks    map[string]Track
+	artworks  map[string]Artwork
 
-	feedback map[string]map[string]string
-	playback map[string]map[string]int
+	recommender *Recommender
+	state       RecommendationState
 }
 
-func NewServer() *Server {
-	s := &Server{
-		playlists: make(map[string]Playlist),
-		tracks:    make(map[string]Track),
-		feedback:  make(map[string]map[string]string),
-		playback:  make(map[string]map[string]int),
+func NewServer() (*Server, error) {
+	recommender, err := newRecommender()
+	if err != nil {
+		return nil, err
 	}
 
-	s.seed()
-	return s
+	s := &Server{
+		playlists:   make(map[string]Playlist),
+		tracks:      make(map[string]Track),
+		artworks:    make(map[string]Artwork),
+		recommender: recommender,
+		state:       loadRecommendationState(),
+	}
+
+	for id, audioTrack := range recommender.Tracks {
+		s.tracks[id] = audioTrack.Track
+	}
+
+	s.loadArtworks()
+	s.buildPlaylists()
+
+	return s, nil
 }
 
-func (s *Server) seed() {
+// Безопасно получает абсолютный путь к музыкальному файлу.
+func audioPath(filename string) (string, error) {
+	root, err := filepath.Abs(MusicDir)
+	if err != nil {
+		return "", err
+	}
+
+	path := filepath.Join(root, filepath.Clean(filename))
+
+	absolutePath, err := filepath.Abs(path)
+	if err != nil {
+		return "", err
+	}
+
+	rel, err := filepath.Rel(root, absolutePath)
+	if err != nil ||
+		rel == ".." ||
+		strings.HasPrefix(rel, ".."+string(filepath.Separator)) {
+		return "", errors.New("invalid file path")
+	}
+
+	return absolutePath, nil
+}
+
+// Загружает встроенные обложки.
+func (s *Server) loadArtworks() {
+	for id, track := range s.tracks {
+		path, err := audioPath(track.File)
+		if err != nil {
+			log.Printf("artwork: invalid path for %s: %v", id, err)
+			continue
+		}
+
+		file, err := os.Open(path)
+		if err != nil {
+			continue
+		}
+
+		metadata, err := tag.ReadFrom(file)
+		_ = file.Close()
+
+		if err != nil {
+			continue
+		}
+
+		picture := metadata.Picture()
+		if picture == nil || len(picture.Data) == 0 {
+			continue
+		}
+
+		mimeType := picture.MIMEType
+		if mimeType == "" {
+			mimeType = http.DetectContentType(picture.Data)
+		}
+
+		s.artworks[id] = Artwork{
+			Data:     picture.Data,
+			MIMEType: mimeType,
+		}
+	}
+
+	log.Printf("artwork: loaded %d covers", len(s.artworks))
+}
+
+// Создаёт список плейлистов из найденных кластеров.
+func (s *Server) buildPlaylists() {
+	s.playlists = make(map[string]Playlist)
+
 	s.playlists["replay-mix"] = Playlist{
 		ID:       "replay-mix",
-		Title:    "Риплей Микс",
-		Subtitle: "Твоя музыка",
+		Title:    "Replay Mix",
+		Subtitle: "Твоя история прослушивания",
 	}
 
-	s.playlists["mix-1"] = Playlist{
-		ID:       "mix-1",
-		Title:    "Микс 1",
-		Subtitle: "Персональная подборка",
+	s.playlists["discover-mix"] = Playlist{
+		ID:       "discover-mix",
+		Title:    "Discover Mix",
+		Subtitle: "Музыка рядом с твоими предпочтениями",
 	}
 
-	s.playlists["mix-2"] = Playlist{
-		ID:       "mix-2",
-		Title:    "Микс 2",
-		Subtitle: "Ещё немного музыки",
+	clusterIDs := make([]int, 0, len(s.recommender.Clusters))
+	for clusterID := range s.recommender.Clusters {
+		clusterIDs = append(clusterIDs, clusterID)
 	}
+	sort.Ints(clusterIDs)
 
-	s.playlists["mix-3"] = Playlist{
-		ID:       "mix-3",
-		Title:    "Микс 3",
-		Subtitle: "Для прослушивания",
-	}
+	for _, clusterID := range clusterIDs {
+		id := recommendationPlaylistID(clusterID)
 
-	// Добавь сюда свои треки.
-	// File — имя файла внутри MusicDir.
-	s.tracks["track-1"] = Track{
-		ID:         "track-1",
-		Title:      "Test Track",
-		Artist:     "Unknown Artist",
-		Album:      "Test Album",
-		DurationMs: 180000,
-		File:       "track-1.mp3",
-	}
-
-	s.tracks["track-2"] = Track{
-		ID:         "track-2",
-		Title:      "Another Track",
-		Artist:     "Unknown Artist",
-		Album:      "Test Album",
-		DurationMs: 210000,
-		File:       "track-2.mp3",
-	}
-
-	// Список ID треков для каждого плейлиста.
-	s.playlistTracks = map[string][]string{
-		"replay-mix": {"track-1", "track-2"},
-		"mix-1":      {"track-1"},
-		"mix-2":      {"track-2"},
-		"mix-3":      {"track-1", "track-2"},
+		s.playlists[id] = Playlist{
+			ID:       id,
+			Title:    "Микс " + strconv.Itoa(clusterID+1),
+			Subtitle: "Персональная акустическая подборка",
+		}
 	}
 }
 
-// playlistTracks хранит порядок треков в плейлистах.
-func (s *Server) getPlaylistTracks(id string) []string {
-	return s.playlistTracks[id]
+// Генерирует новую сессию подборок.
+// Вызывается при открытии списка плейлистов.
+func (s *Server) startSessionLocked() {
+	s.state.Sessions = make(map[string][]string)
+	s.state.Offsets = make(map[string]int)
+
+	feedback := s.state.Feedback
+	playback := s.state.Playback
+
+	// Replay Mix.
+	s.state.Sessions["replay-mix"] = s.recommender.replayMix(
+		feedback,
+		playback,
+	)
+
+	// Discover Mix.
+	s.state.Sessions["discover-mix"] = s.recommender.discoverMix(
+		feedback,
+		playback,
+	)
+
+	// Акустические миксы.
+	for clusterID, ids := range s.recommender.Clusters {
+		playlistID := recommendationPlaylistID(clusterID)
+
+		ranked := s.recommender.rankedCluster(
+			ids,
+			feedback,
+			playback,
+		)
+
+		s.state.Sessions[playlistID] = ranked
+	}
+
+	// Первые 50 считаются уже выданными.
+	for playlistID, ids := range s.state.Sessions {
+		if len(ids) < BatchSize {
+			s.state.Offsets[playlistID] = len(ids)
+		} else {
+			s.state.Offsets[playlistID] = BatchSize
+		}
+	}
+
+	if err := saveRecommendationState(s.state); err != nil {
+		log.Printf("recommendations: cannot save session: %v", err)
+	}
+}
+
+// Преобразует ID треков в объекты Track.
+func (s *Server) tracksByIDs(ids []string) []Track {
+	result := make([]Track, 0, len(ids))
+
+	for _, id := range ids {
+		track, exists := s.tracks[id]
+		if !exists {
+			continue
+		}
+
+		track.StreamURL = ServerURL + "/v1/stream/" + url.PathEscape(id)
+
+		if _, exists := s.artworks[id]; exists {
+			track.ArtworkURL = ServerURL + "/v1/artwork/" + url.PathEscape(id)
+		}
+
+		result = append(result, track)
+	}
+
+	return result
 }
 
 func (s *Server) routes() http.Handler {
@@ -141,53 +271,158 @@ func (s *Server) routes() http.Handler {
 	r.Get("/v1/playlists", s.getPlaylists)
 	r.Get("/v1/playlists/{id}", s.getPlaylistTracksHandler)
 
+	r.Post("/v1/playlists/{id}/next", s.nextPlaylistBatch)
+	r.Post("/v1/recommendations/{id}/next", s.nextPlaylistBatch)
+
 	r.Put("/v1/me/tracks/{id}/feedback", s.setFeedback)
 	r.Post("/v1/me/tracks/{id}/playback-events", s.playbackEvent)
 
 	r.Get("/v1/stream/{id}", s.streamTrack)
+	r.Get("/v1/artwork/{id}", s.getArtwork)
 
 	return r
 }
 
+// GET /v1/playlists
 func (s *Server) getPlaylists(w http.ResponseWriter, r *http.Request) {
-	s.mu.RLock()
-	defer s.mu.RUnlock()
+	s.mu.Lock()
+
+	s.startSessionLocked()
 
 	result := make([]Playlist, 0, len(s.playlists))
 	for _, playlist := range s.playlists {
 		result = append(result, playlist)
 	}
 
+	s.mu.Unlock()
+
+	sort.Slice(result, func(i, j int) bool {
+		order := map[string]int{
+			"replay-mix":   0,
+			"discover-mix": 1,
+		}
+
+		a, aExists := order[result[i].ID]
+		b, bExists := order[result[j].ID]
+
+		if aExists && bExists {
+			return a < b
+		}
+		if aExists {
+			return true
+		}
+		if bExists {
+			return false
+		}
+
+		return result[i].ID < result[j].ID
+	})
+
 	writeJSON(w, http.StatusOK, result)
 }
 
+// GET /v1/playlists/{id}
+// Возвращает первую порцию из 50 треков.
 func (s *Server) getPlaylistTracksHandler(w http.ResponseWriter, r *http.Request) {
 	id := chi.URLParam(r, "id")
 
 	s.mu.RLock()
-	defer s.mu.RUnlock()
 
 	if _, exists := s.playlists[id]; !exists {
+		s.mu.RUnlock()
 		http.Error(w, "playlist not found", http.StatusNotFound)
 		return
 	}
 
-	ids := s.playlistTracks[id]
-	result := make([]Track, 0, len(ids))
-
-	for _, trackID := range ids {
-		track, exists := s.tracks[trackID]
-		if !exists {
-			continue
-		}
-
-		track.StreamURL = ServerURL + "/v1/stream/" + track.ID
-		result = append(result, track)
+	session, exists := s.state.Sessions[id]
+	if !exists {
+		s.mu.RUnlock()
+		http.Error(w, "playlist session not initialized", http.StatusConflict)
+		return
 	}
+
+	end := BatchSize
+	if end > len(session) {
+		end = len(session)
+	}
+
+	ids := append([]string(nil), session[:end]...)
+	result := s.tracksByIDs(ids)
+
+	s.mu.RUnlock()
 
 	writeJSON(w, http.StatusOK, result)
 }
 
+// POST /v1/playlists/{id}/next
+// Возвращает следующую порцию из 50 треков.
+func (s *Server) nextPlaylistBatch(w http.ResponseWriter, r *http.Request) {
+	id := chi.URLParam(r, "id")
+
+	s.mu.Lock()
+
+	if _, exists := s.playlists[id]; !exists {
+		s.mu.Unlock()
+		http.Error(w, "playlist not found", http.StatusNotFound)
+		return
+	}
+
+	session, exists := s.state.Sessions[id]
+	if !exists {
+		s.mu.Unlock()
+		http.Error(w, "playlist session not initialized", http.StatusConflict)
+		return
+	}
+
+	offset := s.state.Offsets[id]
+
+	if offset >= len(session) {
+		s.mu.Unlock()
+		writeJSON(w, http.StatusOK, []Track{})
+		return
+	}
+
+	end := offset + BatchSize
+	if end > len(session) {
+		end = len(session)
+	}
+
+	ids := append([]string(nil), session[offset:end]...)
+	s.state.Offsets[id] = end
+
+	if err := saveRecommendationState(s.state); err != nil {
+		log.Printf("recommendations: cannot save offset: %v", err)
+	}
+
+	result := s.tracksByIDs(ids)
+
+	s.mu.Unlock()
+
+	writeJSON(w, http.StatusOK, result)
+}
+
+// GET /v1/artwork/{id}
+func (s *Server) getArtwork(w http.ResponseWriter, r *http.Request) {
+	id := chi.URLParam(r, "id")
+
+	s.mu.RLock()
+	artwork, exists := s.artworks[id]
+	s.mu.RUnlock()
+
+	if !exists {
+		http.Error(w, "artwork not found", http.StatusNotFound)
+		return
+	}
+
+	w.Header().Set("Content-Type", artwork.MIMEType)
+	w.Header().Set("Cache-Control", "public, max-age=86400")
+	w.Header().Set("Content-Length", strconv.Itoa(len(artwork.Data)))
+
+	w.WriteHeader(http.StatusOK)
+	_, _ = w.Write(artwork.Data)
+}
+
+// PUT /v1/me/tracks/{id}/feedback
 func (s *Server) setFeedback(w http.ResponseWriter, r *http.Request) {
 	trackID := chi.URLParam(r, "id")
 
@@ -197,8 +432,14 @@ func (s *Server) setFeedback(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	if req.Value != "like" && req.Value != "dislike" && req.Value != "none" {
-		http.Error(w, "value must be like, dislike or none", http.StatusBadRequest)
+	if req.Value != "like" &&
+		req.Value != "dislike" &&
+		req.Value != "none" {
+		http.Error(
+			w,
+			"value must be like, dislike or none",
+			http.StatusBadRequest,
+		)
 		return
 	}
 
@@ -210,21 +451,22 @@ func (s *Server) setFeedback(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	const userID = "demo-user"
-
-	if s.feedback[userID] == nil {
-		s.feedback[userID] = make(map[string]string)
+	if req.Value == "none" {
+		delete(s.state.Feedback, trackID)
+	} else {
+		s.state.Feedback[trackID] = req.Value
 	}
 
-	if req.Value == "none" {
-		delete(s.feedback[userID], trackID)
-	} else {
-		s.feedback[userID][trackID] = req.Value
+	if err := saveRecommendationState(s.state); err != nil {
+		log.Printf("recommendations: feedback save error: %v", err)
+		http.Error(w, "cannot save feedback", http.StatusInternalServerError)
+		return
 	}
 
 	w.WriteHeader(http.StatusNoContent)
 }
 
+// POST /v1/me/tracks/{id}/playback-events
 func (s *Server) playbackEvent(w http.ResponseWriter, r *http.Request) {
 	trackID := chi.URLParam(r, "id")
 
@@ -246,6 +488,11 @@ func (s *Server) playbackEvent(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
+	if req.PositionMs < 0 {
+		http.Error(w, "positionMs cannot be negative", http.StatusBadRequest)
+		return
+	}
+
 	s.mu.Lock()
 	defer s.mu.Unlock()
 
@@ -254,17 +501,23 @@ func (s *Server) playbackEvent(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	const userID = "demo-user"
+	s.state.Playback[trackID] = append(
+		s.state.Playback[trackID],
+		PlaybackRecord{
+			Event: req.Event,
+			At:    time.Now(),
+		},
+	)
 
-	if s.playback[userID] == nil {
-		s.playback[userID] = make(map[string]int)
+	if err := saveRecommendationState(s.state); err != nil {
+		log.Printf("recommendations: playback save error: %v", err)
+		http.Error(w, "cannot save playback event", http.StatusInternalServerError)
+		return
 	}
-
-	s.playback[userID][trackID]++
 
 	log.Printf(
 		"playback: user=%s track=%s event=%s position=%dms",
-		userID,
+		UserID,
 		trackID,
 		req.Event,
 		req.PositionMs,
@@ -273,6 +526,7 @@ func (s *Server) playbackEvent(w http.ResponseWriter, r *http.Request) {
 	w.WriteHeader(http.StatusNoContent)
 }
 
+// GET /v1/stream/{id}
 func (s *Server) streamTrack(w http.ResponseWriter, r *http.Request) {
 	trackID := chi.URLParam(r, "id")
 
@@ -285,22 +539,8 @@ func (s *Server) streamTrack(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	// Запрещаем выход за пределы директории с музыкой.
-	root, err := filepath.Abs(MusicDir)
+	absolutePath, err := audioPath(track.File)
 	if err != nil {
-		http.Error(w, "internal server error", http.StatusInternalServerError)
-		return
-	}
-
-	filePath := filepath.Join(root, filepath.Clean(track.File))
-	absolutePath, err := filepath.Abs(filePath)
-	if err != nil {
-		http.Error(w, "invalid file path", http.StatusBadRequest)
-		return
-	}
-
-	rel, err := filepath.Rel(root, absolutePath)
-	if err != nil || rel == ".." || strings.HasPrefix(rel, ".."+string(filepath.Separator)) {
 		http.Error(w, "invalid file path", http.StatusBadRequest)
 		return
 	}
@@ -323,6 +563,7 @@ func (s *Server) streamTrack(w http.ResponseWriter, r *http.Request) {
 	}
 
 	ext := strings.ToLower(filepath.Ext(absolutePath))
+
 	contentTypes := map[string]string{
 		".mp3":  "audio/mpeg",
 		".m4a":  "audio/mp4",
@@ -342,8 +583,13 @@ func (s *Server) streamTrack(w http.ResponseWriter, r *http.Request) {
 	w.Header().Set("Accept-Ranges", "bytes")
 	w.Header().Set("Cache-Control", "public, max-age=3600")
 
-	// ServeContent поддерживает Range-запросы и перемотку.
-	http.ServeContent(w, r, filepath.Base(absolutePath), info.ModTime(), file)
+	http.ServeContent(
+		w,
+		r,
+		filepath.Base(absolutePath),
+		info.ModTime(),
+		file,
+	)
 }
 
 func writeJSON(w http.ResponseWriter, status int, value any) {
@@ -360,11 +606,21 @@ func main() {
 		log.Fatal(err)
 	}
 
-	server := NewServer()
+	server, err := NewServer()
+	if err != nil {
+		log.Fatalf("cannot initialize Musya: %v", err)
+	}
 
-	// Проверка наличия музыкальных файлов.
+	log.Printf("Musya library: %d tracks", len(server.tracks))
+	log.Printf("Musya clusters: %d", len(server.recommender.Clusters))
+
 	for id, track := range server.tracks {
-		path := filepath.Join(MusicDir, track.File)
+		path, err := audioPath(track.File)
+		if err != nil {
+			log.Printf("warning: invalid path for %s: %v", id, err)
+			continue
+		}
+
 		if _, err := os.Stat(path); err != nil {
 			log.Printf("warning: track %s file missing: %s", id, path)
 		}
@@ -378,12 +634,8 @@ func main() {
 		ReadHeaderTimeout: 5 * time.Second,
 	}
 
-	if err := httpServer.ListenAndServe(); err != nil && err != http.ErrServerClosed {
+	if err := httpServer.ListenAndServe(); err != nil &&
+		err != http.ErrServerClosed {
 		log.Fatal(err)
 	}
-}
-
-// playlistTracks is declared here to keep the example in one file.
-func init() {
-	_ = strconv.IntSize
 }

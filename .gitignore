@@ -1,6 +1,10 @@
 storage/.env
+musya/.env
 auth/.env
 
 storage/data
 storage/main
 auth/main
+
+musya/*.json
+musya/main
