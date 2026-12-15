@@ -997,6 +997,93 @@ func (r *Recommender) discoverMix(
 }
 
 // ------------------------------------------------------------
+// SIMILAR TRACKS
+// ------------------------------------------------------------
+
+// similarTracks возвращает ID треков, похожих на trackID,
+// отсортированных по акустической близости (евклидово расстояние
+// по нормализованным векторам). Исключает сам трек и дизлайкнутые.
+// Прослушанные НЕ исключаются.
+func (r *Recommender) similarTracks(
+	trackID string,
+	feedback map[string]string,
+	playback map[string][]PlaybackRecord,
+) []string {
+	start := time.Now()
+
+	target, exists := r.Vectors[trackID]
+	if !exists || len(target) != featureDimensions {
+		log.Printf(
+			"recommendations: similar skipped: track=%s reason=no_vector",
+			trackID,
+		)
+		return nil
+	}
+
+	type candidate struct {
+		id       string
+		distance float64
+	}
+
+	items := make([]candidate, 0)
+
+	excludedSelf := 0
+	excludedDisliked := 0
+
+	for id, vector := range r.Vectors {
+		if len(vector) != featureDimensions {
+			continue
+		}
+
+		if id == trackID {
+			excludedSelf++
+			continue
+		}
+
+		if feedback[id] == "dislike" {
+			excludedDisliked++
+			continue
+		}
+
+		distance := squaredDistance(target, vector)
+
+		items = append(items, candidate{
+			id:       id,
+			distance: distance,
+		})
+	}
+
+	sort.Slice(items, func(i, j int) bool {
+		if items[i].distance == items[j].distance {
+			return items[i].id < items[j].id
+		}
+		return items[i].distance < items[j].distance
+	})
+
+	const limit = 30
+
+	result := make([]string, 0, limit)
+	for _, item := range items {
+		result = append(result, item.id)
+		if len(result) >= limit {
+			break
+		}
+	}
+
+	log.Printf(
+		"recommendations: similar generated: track=%s candidates=%d output=%d excluded_self=%d excluded_disliked=%d duration=%s",
+		trackID,
+		len(items),
+		len(result),
+		excludedSelf,
+		excludedDisliked,
+		time.Since(start),
+	)
+
+	return result
+}
+
+// ------------------------------------------------------------
 // STATE
 // ------------------------------------------------------------
 

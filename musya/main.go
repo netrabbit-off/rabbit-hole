@@ -375,7 +375,25 @@ func (s *Server) buildPlaylists() {
 	)
 }
 
+// startSessionLocked создаёт сессии только если их ещё нет.
+// Повторный GET /v1/playlists не сбрасывает пагинацию.
 func (s *Server) startSessionLocked() {
+	start := time.Now()
+
+	if len(s.state.Sessions) > 0 {
+		log.Printf(
+			"playlists: session already initialized: playlists=%d duration=%s",
+			len(s.state.Sessions),
+			time.Since(start),
+		)
+		return
+	}
+
+	s.resetSessionsLocked()
+}
+
+// resetSessionsLocked полностью пересоздаёт сессии и сбрасывает offsets.
+func (s *Server) resetSessionsLocked() {
 	start := time.Now()
 
 	s.state.Sessions = make(map[string][]string)
@@ -480,6 +498,8 @@ func (s *Server) routes() http.Handler {
 
 	r.Put("/v1/me/tracks/{id}/feedback", s.setFeedback)
 	r.Post("/v1/me/tracks/{id}/playback-events", s.playbackEvent)
+
+	r.Get("/v1/tracks/{id}/similar", s.getSimilarTracks)
 
 	r.Get("/v1/stream/{id}", s.streamTrack)
 	r.Get("/v1/artwork/{id}", s.getArtwork)
@@ -703,6 +723,57 @@ func (s *Server) nextPlaylistBatch(w http.ResponseWriter, r *http.Request) {
 		id,
 		offset,
 		end,
+		len(result),
+		time.Since(start),
+	)
+
+	writeJSON(w, http.StatusOK, result)
+}
+
+// ------------------------------------------------------------
+// GET /v1/tracks/{id}/similar
+// ------------------------------------------------------------
+
+func (s *Server) getSimilarTracks(w http.ResponseWriter, r *http.Request) {
+	start := time.Now()
+	trackID := chi.URLParam(r, "id")
+
+	// 1. Под RLock проверяем существование трека и копируем нужные данные.
+	s.mu.RLock()
+
+	if _, exists := s.tracks[trackID]; !exists {
+		s.mu.RUnlock()
+		http.Error(w, "track not found", http.StatusNotFound)
+		return
+	}
+
+	feedbackCopy := make(map[string]string, len(s.state.Feedback))
+	for k, v := range s.state.Feedback {
+		feedbackCopy[k] = v
+	}
+
+	playbackCopy := make(map[string][]PlaybackRecord, len(s.state.Playback))
+	for k, v := range s.state.Playback {
+		playbackCopy[k] = v
+	}
+
+	s.mu.RUnlock()
+
+	// 2. Тяжёлый расчёт — без блокировки.
+	ids := s.recommender.similarTracks(
+		trackID,
+		feedbackCopy,
+		playbackCopy,
+	)
+
+	// 3. Под RLock собираем полные треки.
+	s.mu.RLock()
+	result := s.tracksByIDs(ids)
+	s.mu.RUnlock()
+
+	log.Printf(
+		"similar: returned: track=%s count=%d duration=%s",
+		trackID,
 		len(result),
 		time.Since(start),
 	)
