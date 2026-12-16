@@ -479,6 +479,101 @@ func (s *Server) tracksByIDs(ids []string) []Track {
 }
 
 // ------------------------------------------------------------
+// GET /v1/tracks/search?q=...
+// ------------------------------------------------------------
+
+func (s *Server) searchTracks(w http.ResponseWriter, r *http.Request) {
+	start := time.Now()
+	query := strings.TrimSpace(r.URL.Query().Get("q"))
+
+	if query == "" {
+		writeJSON(w, http.StatusOK, []Track{})
+		return
+	}
+
+	lowerQuery := strings.ToLower(query)
+
+	s.mu.RLock()
+
+	type scored struct {
+		track Track
+		score int
+	}
+
+	results := make([]scored, 0)
+
+	for id, track := range s.tracks {
+		title := strings.ToLower(track.Title)
+		artist := strings.ToLower(track.Artist)
+		album := strings.ToLower(track.Album)
+
+		score := 0
+
+		switch {
+		case title == lowerQuery:
+			score += 100
+		case strings.HasPrefix(title, lowerQuery):
+			score += 70
+		case strings.Contains(title, lowerQuery):
+			score += 50
+		}
+
+		switch {
+		case artist == lowerQuery:
+			score += 90
+		case strings.HasPrefix(artist, lowerQuery):
+			score += 60
+		case strings.Contains(artist, lowerQuery):
+			score += 40
+		}
+
+		if strings.Contains(album, lowerQuery) {
+			score += 20
+		}
+
+		if score == 0 {
+			continue
+		}
+
+		t := track
+		t.StreamURL = ServerURL + "/v1/stream/" + url.PathEscape(id)
+		if _, exists := s.artworks[id]; exists {
+			t.ArtworkURL = ServerURL + "/v1/artwork/" + url.PathEscape(id)
+		}
+
+		results = append(results, scored{track: t, score: score})
+	}
+
+	s.mu.RUnlock()
+
+	sort.Slice(results, func(i, j int) bool {
+		if results[i].score == results[j].score {
+			return results[i].track.Title < results[j].track.Title
+		}
+		return results[i].score > results[j].score
+	})
+
+	const limit = 50
+	if len(results) > limit {
+		results = results[:limit]
+	}
+
+	out := make([]Track, 0, len(results))
+	for _, r := range results {
+		out = append(out, r.track)
+	}
+
+	log.Printf(
+		"search: query=%q results=%d duration=%s",
+		query,
+		len(out),
+		time.Since(start),
+	)
+
+	writeJSON(w, http.StatusOK, out)
+}
+
+// ------------------------------------------------------------
 // ROUTES
 // ------------------------------------------------------------
 
@@ -500,6 +595,7 @@ func (s *Server) routes() http.Handler {
 	r.Post("/v1/me/tracks/{id}/playback-events", s.playbackEvent)
 
 	r.Get("/v1/tracks/{id}/similar", s.getSimilarTracks)
+	r.Get("/v1/tracks/search", s.searchTracks)
 
 	r.Get("/v1/stream/{id}", s.streamTrack)
 	r.Get("/v1/artwork/{id}", s.getArtwork)
