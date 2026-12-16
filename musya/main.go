@@ -338,6 +338,12 @@ func (s *Server) loadArtworks() {
 func (s *Server) buildPlaylists() {
 	s.playlists = make(map[string]Playlist)
 
+	s.playlists["liked"] = Playlist{
+		ID:       "liked",
+		Title:    "Понравившаяся музыка",
+		Subtitle: "Треки, которые тебе понравились",
+	}
+
 	s.playlists["replay-mix"] = Playlist{
 		ID:       "replay-mix",
 		Title:    "Replay Mix",
@@ -377,19 +383,88 @@ func (s *Server) buildPlaylists() {
 
 // startSessionLocked создаёт сессии только если их ещё нет.
 // Повторный GET /v1/playlists не сбрасывает пагинацию.
+// startSessionLocked создаёт недостающие сессии, не сбрасывая уже существующие.
 func (s *Server) startSessionLocked() {
 	start := time.Now()
 
-	if len(s.state.Sessions) > 0 {
-		log.Printf(
-			"playlists: session already initialized: playlists=%d duration=%s",
-			len(s.state.Sessions),
-			time.Since(start),
-		)
+	if s.state.Sessions == nil {
+		s.state.Sessions = make(map[string][]string)
+	}
+	if s.state.Offsets == nil {
+		s.state.Offsets = make(map[string]int)
+	}
+
+	// Если совсем нет сессий — создаём всё с нуля (как раньше).
+	if len(s.state.Sessions) == 0 {
+		s.resetSessionsLocked()
 		return
 	}
 
-	s.resetSessionsLocked()
+	// Дозаполняем недостающие сессии (например, liked после обновления).
+	added := 0
+
+	if _, exists := s.state.Sessions["liked"]; !exists {
+		likedIDs := make([]string, 0)
+		for id, value := range s.state.Feedback {
+			if value == "like" {
+				if _, exists := s.recommender.Tracks[id]; exists {
+					likedIDs = append(likedIDs, id)
+				}
+			}
+		}
+		sort.Strings(likedIDs)
+		s.state.Sessions["liked"] = likedIDs
+		if len(likedIDs) < BatchSize {
+			s.state.Offsets["liked"] = len(likedIDs)
+		} else {
+			s.state.Offsets["liked"] = BatchSize
+		}
+		added++
+	}
+
+	if _, exists := s.state.Sessions["replay-mix"]; !exists {
+		s.state.Sessions["replay-mix"] = s.recommender.replayMix(
+			s.state.Feedback, s.state.Playback,
+		)
+		added++
+	}
+
+	if _, exists := s.state.Sessions["discover-mix"]; !exists {
+		s.state.Sessions["discover-mix"] = s.recommender.discoverMix(
+			s.state.Feedback, s.state.Playback,
+		)
+		added++
+	}
+
+	for clusterID, ids := range s.recommender.Clusters {
+		playlistID := recommendationPlaylistID(clusterID)
+		if _, exists := s.state.Sessions[playlistID]; exists {
+			continue
+		}
+		ranked := s.recommender.rankedCluster(ids, s.state.Feedback, s.state.Playback)
+		s.state.Sessions[playlistID] = ranked
+		if len(ranked) < BatchSize {
+			s.state.Offsets[playlistID] = len(ranked)
+		} else {
+			s.state.Offsets[playlistID] = BatchSize
+		}
+		added++
+	}
+
+	if added > 0 {
+		if err := saveRecommendationState(s.state); err != nil {
+			log.Printf("playlists: failed to save session: %v", err)
+		}
+		log.Printf(
+			"playlists: sessions added: added=%d total=%d duration=%s",
+			added, len(s.state.Sessions), time.Since(start),
+		)
+	} else {
+		log.Printf(
+			"playlists: session already initialized: playlists=%d duration=%s",
+			len(s.state.Sessions), time.Since(start),
+		)
+	}
 }
 
 // resetSessionsLocked полностью пересоздаёт сессии и сбрасывает offsets.
@@ -411,6 +486,17 @@ func (s *Server) resetSessionsLocked() {
 		feedback,
 		playback,
 	)
+
+	likedIDs := make([]string, 0)
+	for id, value := range feedback {
+		if value == "like" {
+			if _, exists := s.recommender.Tracks[id]; exists {
+				likedIDs = append(likedIDs, id)
+			}
+		}
+	}
+	sort.Strings(likedIDs)
+	s.state.Sessions["liked"] = likedIDs
 
 	for clusterID, ids := range s.recommender.Clusters {
 		playlistID := recommendationPlaylistID(clusterID)
@@ -560,7 +646,6 @@ func (s *Server) searchTracks(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 
-	// Возвращает (score, matchedTokens).
 	scoreField := func(field, normField string) (int, int) {
 		if field == "" {
 			return 0, 0
@@ -640,10 +725,8 @@ func (s *Server) searchTracks(w http.ResponseWriter, r *http.Request) {
 		artistScore, artistMatched := scoreField(artistRaw, artistNorm)
 		albumScore, albumMatched := scoreField(albumRaw, albumNorm)
 
-		// Сколько уникальных токенов запроса покрыто хотя бы в одном поле.
 		matchedSet := make(map[string]bool)
 		for _, qt := range normTokens {
-			// Проверяем, встречается ли токен хотя бы в одном поле (fuzzy).
 			for _, fieldNorm := range []string{titleNorm, artistNorm, albumNorm} {
 				for _, ft := range strings.Fields(fieldNorm) {
 					if ft == qt ||
@@ -663,15 +746,11 @@ func (s *Server) searchTracks(w http.ResponseWriter, r *http.Request) {
 
 		coverage := float64(len(matchedSet)) / float64(totalTokens)
 
-		// Если не покрыт хотя бы один токен — это уже не то.
 		if coverage < 1.0 {
 			continue
 		}
 
-		// Итоговый скор: название важнее артиста, артист важнее альбома.
 		score := titleScore*3 + artistScore*2 + albumScore
-
-		// Бонус за покрытие всех токенов (уже проверено выше).
 		score += 1000
 
 		if score == 0 {
@@ -815,8 +894,9 @@ func (s *Server) getPlaylists(w http.ResponseWriter, r *http.Request) {
 	s.mu.Unlock()
 
 	order := map[string]int{
-		"replay-mix":   0,
-		"discover-mix": 1,
+		"liked":        0,
+		"replay-mix":   1,
+		"discover-mix": 2,
 	}
 
 	sort.Slice(result, func(i, j int) bool {
@@ -988,7 +1068,6 @@ func (s *Server) getSimilarTracks(w http.ResponseWriter, r *http.Request) {
 	start := time.Now()
 	trackID := chi.URLParam(r, "id")
 
-	// 1. Под RLock проверяем существование трека и копируем нужные данные.
 	s.mu.RLock()
 
 	if _, exists := s.tracks[trackID]; !exists {
@@ -1009,14 +1088,12 @@ func (s *Server) getSimilarTracks(w http.ResponseWriter, r *http.Request) {
 
 	s.mu.RUnlock()
 
-	// 2. Тяжёлый расчёт — без блокировки.
 	ids := s.recommender.similarTracks(
 		trackID,
 		feedbackCopy,
 		playbackCopy,
 	)
 
-	// 3. Под RLock собираем полные треки.
 	s.mu.RLock()
 	result := s.tracksByIDs(ids)
 	s.mu.RUnlock()
@@ -1114,6 +1191,31 @@ func (s *Server) setFeedback(w http.ResponseWriter, r *http.Request) {
 		s.state.Feedback[trackID] = req.Value
 	}
 
+	// Пересобираем сессию liked, чтобы плейлист сразу отражал изменения.
+	likedIDs := make([]string, 0)
+	for id, v := range s.state.Feedback {
+		if v == "like" {
+			if _, exists := s.tracks[id]; exists {
+				likedIDs = append(likedIDs, id)
+			}
+		}
+	}
+	sort.Strings(likedIDs)
+
+	if s.state.Sessions == nil {
+		s.state.Sessions = make(map[string][]string)
+	}
+	s.state.Sessions["liked"] = likedIDs
+
+	if s.state.Offsets == nil {
+		s.state.Offsets = make(map[string]int)
+	}
+	if len(likedIDs) < BatchSize {
+		s.state.Offsets["liked"] = len(likedIDs)
+	} else {
+		s.state.Offsets["liked"] = BatchSize
+	}
+
 	if err := saveRecommendationState(s.state); err != nil {
 		if hadOldValue {
 			s.state.Feedback[trackID] = oldValue
@@ -1136,10 +1238,11 @@ func (s *Server) setFeedback(w http.ResponseWriter, r *http.Request) {
 	}
 
 	log.Printf(
-		"feedback: updated: user=%s track=%s value=%s duration=%s",
+		"feedback: updated: user=%s track=%s value=%s liked_total=%d duration=%s",
 		UserID,
 		trackID,
 		req.Value,
+		len(likedIDs),
 		time.Since(start),
 	)
 
