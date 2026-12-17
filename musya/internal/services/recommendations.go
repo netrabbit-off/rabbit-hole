@@ -1,4 +1,4 @@
-package controllers
+package services
 
 import (
 	"encoding/json"
@@ -671,7 +671,7 @@ func clusterTracks(vectors map[string][]float64) map[int][]string {
 // RECOMMENDER INITIALIZATION
 // ------------------------------------------------------------
 
-func newRecommender() (*Recommender, error) {
+func NewRecommender() (*Recommender, error) {
 	start := time.Now()
 
 	log.Printf("recommendations: initialization started")
@@ -1006,7 +1006,7 @@ func (r *Recommender) discoverMix(
 // отсортированных по акустической близости (евклидово расстояние
 // по нормализованным векторам). Исключает сам трек и дизлайкнутые.
 // Прослушанные НЕ исключаются.
-func (r *Recommender) similarTracks(
+func (r *Recommender) SimilarTracks(
 	trackID string,
 	feedback map[string]string,
 	playback map[string][]PlaybackRecord,
@@ -1089,7 +1089,7 @@ func (r *Recommender) similarTracks(
 // STATE
 // ------------------------------------------------------------
 
-func loadRecommendationState() RecommendationState {
+func LoadRecommendationState() RecommendationState {
 	start := time.Now()
 
 	state := RecommendationState{
@@ -1158,7 +1158,7 @@ func loadRecommendationState() RecommendationState {
 	return state
 }
 
-func saveRecommendationState(state RecommendationState) error {
+func SaveRecommendationState(state RecommendationState) error {
 	start := time.Now()
 
 	data, err := json.MarshalIndent(state, "", "  ")

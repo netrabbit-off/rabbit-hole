@@ -9,6 +9,7 @@ import (
 	"time"
 
 	"github.com/netrabbit-off/rabbit-hole/internal/controllers"
+	"github.com/netrabbit-off/rabbit-hole/internal/services"
 	"github.com/netrabbit-off/rabbit-hole/pkg/utils"
 )
 
@@ -16,10 +17,11 @@ func main() {
 	MusicDir := filepath.Join(os.Getenv("HOME"), "disk", "Music")
 
 	const (
-		Port      = ":8090"
-		ServerURL = "http://10.242.32.63:8090"
-		UserID    = "demo-user"
+		port      = ":8090"
+		serverURL = "http://10.242.32.63:8090"
+		userID    = "demo-user"
 
+		batchSize       = 50
 		maxJSONBodySize = 1 << 20 // 1 MB
 	)
 
@@ -40,7 +42,7 @@ func main() {
 
 	log.Printf("startup: music directory: %s", absoluteMusicDir)
 
-	service, err := controllers.NewService(ServerURL, maxJSONBodySize, UserID)
+	service, err := services.NewService(serverURL, maxJSONBodySize, batchSize, userID)
 	controller := controllers.NewController(service)
 	if err != nil {
 		log.Fatalf("startup: cannot initialize Musya: %v", err)
@@ -82,14 +84,14 @@ func main() {
 	)
 
 	httpServer := &http.Server{
-		Addr:              Port,
+		Addr:              port,
 		Handler:           controller.Routes(),
 		ReadHeaderTimeout: 5 * time.Second,
 		IdleTimeout:       60 * time.Second,
 	}
 
-	log.Printf("server: listening on %s", Port)
-	log.Printf("server: public URL %s", ServerURL)
+	log.Printf("server: listening on %s", port)
+	log.Printf("server: public URL %s", serverURL)
 
 	if err := httpServer.ListenAndServe(); err != nil &&
 		!errors.Is(err, http.ErrServerClosed) {

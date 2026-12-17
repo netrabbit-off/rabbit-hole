@@ -13,376 +13,175 @@ import (
 	"sort"
 	"strconv"
 	"strings"
-	"sync"
 	"time"
 
-	"github.com/dhowden/tag"
 	"github.com/go-chi/chi/v5"
 	"github.com/go-chi/chi/v5/middleware"
+	"github.com/netrabbit-off/rabbit-hole/internal/services"
 	"github.com/netrabbit-off/rabbit-hole/pkg/models"
 	"github.com/netrabbit-off/rabbit-hole/pkg/utils"
 )
 
-type Service struct {
-	MU sync.RWMutex
+// ------------------------------------------------------------
+// GET /v1/playlists
+// ------------------------------------------------------------
 
-	Playlists map[string]models.Playlist
-	Tracks    map[string]models.Track
-	Artworks  map[string]models.Artwork
+type Controller struct {
+	Service *services.Service
+}
 
-	Recommender *Recommender
-	State       RecommendationState
-
-	ServerURL       string
-	maxJSONBodySize int64
-	UserID          string
+func NewController(service *services.Service) *Controller {
+	return &Controller{Service: service}
 }
 
 // ------------------------------------------------------------
-// SERVER INITIALIZATION
+// ROUTES
 // ------------------------------------------------------------
 
-func NewService(serverURL string, maxJSONBodySize int64, userID string) (*Service, error) {
-	start := time.Now()
+func (c *Controller) Routes() http.Handler {
+	r := chi.NewRouter()
 
-	log.Printf("server: initializing Musya")
+	r.Use(middleware.RequestID)
+	r.Use(middleware.RealIP)
+	r.Use(apiRequestLogger)
+	r.Use(middleware.Recoverer)
 
-	recommender, err := newRecommender()
-	if err != nil {
-		return nil, fmt.Errorf("initialize recommender: %w", err)
-	}
+	r.Get("/v1/playlists", c.getPlaylists)
+	r.Get("/v1/playlists/{id}", c.getPlaylistTracksHandler)
 
-	s := &Service{
-		Playlists:   make(map[string]models.Playlist),
-		Tracks:      make(map[string]models.Track),
-		Artworks:    make(map[string]models.Artwork),
-		Recommender: recommender,
-		State:       loadRecommendationState(),
+	r.Post("/v1/playlists/{id}/next", c.nextPlaylistBatch)
+	r.Post("/v1/recommendations/{id}/next", c.nextPlaylistBatch)
 
-		ServerURL:       serverURL,
-		maxJSONBodySize: maxJSONBodySize,
-		UserID:          serverURL,
-	}
+	r.Put("/v1/me/tracks/{id}/feedback", c.setFeedback)
+	r.Post("/v1/me/tracks/{id}/playback-events", c.playbackEvent)
 
-	for id, audioTrack := range recommender.Tracks {
-		s.Tracks[id] = audioTrack.Track
-	}
+	r.Get("/v1/tracks/{id}/similar", c.getSimilarTracks)
+	r.Get("/v1/tracks/search", c.searchTracks)
 
-	log.Printf(
-		"server: tracks registered: %d",
-		len(s.Tracks),
-	)
+	r.Get("/v1/stream/{id}", c.streamTrack)
+	r.Get("/v1/artwork/{id}", c.getArtwork)
 
-	s.loadArtworks()
-	s.buildPlaylists()
-
-	log.Printf(
-		"server: initialized: tracks=%d playlists=%d artworks=%d duration=%s",
-		len(s.Tracks),
-		len(s.Playlists),
-		len(s.Artworks),
-		time.Since(start),
-	)
-
-	return s, nil
+	return r
 }
 
 // ------------------------------------------------------------
-// ARTWORKS
+// HTTP LOGGING
 // ------------------------------------------------------------
 
-func (s *Service) loadArtworks() {
-	start := time.Now()
-
-	var (
-		loaded  int
-		missing int
-		invalid int
-	)
-
-	for id, track := range s.Tracks {
-		path, err := utils.AudioPath(track.File)
-		if err != nil {
-			invalid++
-			log.Printf(
-				"artwork: invalid path: track=%s error=%v",
-				id,
-				err,
-			)
-			continue
-		}
-
-		file, err := os.Open(path)
-		if err != nil {
-			missing++
-			continue
-		}
-
-		metadata, err := tag.ReadFrom(file)
-		_ = file.Close()
-
-		if err != nil {
-			continue
-		}
-
-		picture := metadata.Picture()
-		if picture == nil || len(picture.Data) == 0 {
-			continue
-		}
-
-		mimeType := picture.MIMEType
-		if mimeType == "" {
-			mimeType = http.DetectContentType(picture.Data)
-		}
-
-		s.Artworks[id] = models.Artwork{
-			Data:     picture.Data,
-			MIMEType: mimeType,
-		}
-
-		loaded++
-	}
-
-	log.Printf(
-		"artwork: scan completed: loaded=%d missing=%d invalid_paths=%d duration=%s",
-		loaded,
-		missing,
-		invalid,
-		time.Since(start),
-	)
+type apiStatusRecorder struct {
+	http.ResponseWriter
+	status      int
+	bytes       int
+	wroteHeader bool
 }
 
-// ------------------------------------------------------------
-// PLAYLISTS
-// ------------------------------------------------------------
-
-func (s *Service) buildPlaylists() {
-	s.Playlists = make(map[string]models.Playlist)
-
-	s.Playlists["liked"] = models.Playlist{
-		ID:       "liked",
-		Title:    "Понравившаяся музыка",
-		Subtitle: "Треки, которые тебе понравились",
-	}
-
-	s.Playlists["replay-mix"] = models.Playlist{
-		ID:       "replay-mix",
-		Title:    "Replay Mix",
-		Subtitle: "Твоя история прослушивания",
-	}
-
-	s.Playlists["discover-mix"] = models.Playlist{
-		ID:       "discover-mix",
-		Title:    "Discover Mix",
-		Subtitle: "Музыка рядом с твоими предпочтениями",
-	}
-
-	clusterIDs := make([]int, 0, len(s.Recommender.Clusters))
-
-	for clusterID := range s.Recommender.Clusters {
-		clusterIDs = append(clusterIDs, clusterID)
-	}
-
-	sort.Ints(clusterIDs)
-
-	for _, clusterID := range clusterIDs {
-		id := recommendationPlaylistID(clusterID)
-
-		s.Playlists[id] = models.Playlist{
-			ID:       id,
-			Title:    "Микс " + strconv.Itoa(clusterID+1),
-			Subtitle: "Персональная акустическая подборка",
-		}
-	}
-
-	log.Printf(
-		"playlists: built: total=%d acoustic=%d",
-		len(s.Playlists),
-		len(clusterIDs),
-	)
-}
-
-// startSessionLocked создаёт сессии только если их ещё нет.
-// Повторный GET /v1/playlists не сбрасывает пагинацию.
-// startSessionLocked создаёт недостающие сессии, не сбрасывая уже существующие.
-func (s *Service) startSessionLocked() {
-	start := time.Now()
-
-	if s.State.Sessions == nil {
-		s.State.Sessions = make(map[string][]string)
-	}
-	if s.State.Offsets == nil {
-		s.State.Offsets = make(map[string]int)
-	}
-
-	// Если совсем нет сессий — создаём всё с нуля (как раньше).
-	if len(s.State.Sessions) == 0 {
-		s.resetSessionsLocked()
+func (w *apiStatusRecorder) WriteHeader(status int) {
+	if w.wroteHeader {
 		return
 	}
 
-	// Дозаполняем недостающие сессии (например, liked после обновления).
-	added := 0
+	w.status = status
+	w.wroteHeader = true
+	w.ResponseWriter.WriteHeader(status)
+}
 
-	if _, exists := s.State.Sessions["liked"]; !exists {
-		likedIDs := make([]string, 0)
-		for id, value := range s.State.Feedback {
-			if value == "like" {
-				if _, exists := s.Recommender.Tracks[id]; exists {
-					likedIDs = append(likedIDs, id)
-				}
-			}
-		}
-		sort.Strings(likedIDs)
-		s.State.Sessions["liked"] = likedIDs
-		if len(likedIDs) < BatchSize {
-			s.State.Offsets["liked"] = len(likedIDs)
-		} else {
-			s.State.Offsets["liked"] = BatchSize
-		}
-		added++
+func (w *apiStatusRecorder) Write(data []byte) (int, error) {
+	if !w.wroteHeader {
+		w.WriteHeader(http.StatusOK)
 	}
 
-	if _, exists := s.State.Sessions["replay-mix"]; !exists {
-		s.State.Sessions["replay-mix"] = s.Recommender.replayMix(
-			s.State.Feedback, s.State.Playback,
-		)
-		added++
+	n, err := w.ResponseWriter.Write(data)
+	w.bytes += n
+
+	return n, err
+}
+
+func (w *apiStatusRecorder) Flush() {
+	if !w.wroteHeader {
+		w.WriteHeader(http.StatusOK)
 	}
 
-	if _, exists := s.State.Sessions["discover-mix"]; !exists {
-		s.State.Sessions["discover-mix"] = s.Recommender.discoverMix(
-			s.State.Feedback, s.State.Playback,
-		)
-		added++
-	}
-
-	for clusterID, ids := range s.Recommender.Clusters {
-		playlistID := recommendationPlaylistID(clusterID)
-		if _, exists := s.State.Sessions[playlistID]; exists {
-			continue
-		}
-		ranked := s.Recommender.rankedCluster(ids, s.State.Feedback, s.State.Playback)
-		s.State.Sessions[playlistID] = ranked
-		if len(ranked) < BatchSize {
-			s.State.Offsets[playlistID] = len(ranked)
-		} else {
-			s.State.Offsets[playlistID] = BatchSize
-		}
-		added++
-	}
-
-	if added > 0 {
-		if err := saveRecommendationState(s.State); err != nil {
-			log.Printf("playlists: failed to save session: %v", err)
-		}
-		log.Printf(
-			"playlists: sessions added: added=%d total=%d duration=%s",
-			added, len(s.State.Sessions), time.Since(start),
-		)
-	} else {
-		log.Printf(
-			"playlists: session already initialized: playlists=%d duration=%s",
-			len(s.State.Sessions), time.Since(start),
-		)
+	if flusher, ok := w.ResponseWriter.(http.Flusher); ok {
+		flusher.Flush()
 	}
 }
 
-// resetSessionsLocked полностью пересоздаёт сессии и сбрасывает offsets.
-func (s *Service) resetSessionsLocked() {
-	start := time.Now()
+func (w *apiStatusRecorder) Unwrap() http.ResponseWriter {
+	return w.ResponseWriter
+}
 
-	s.State.Sessions = make(map[string][]string)
-	s.State.Offsets = make(map[string]int)
+func apiRequestLogger(next http.Handler) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		start := time.Now()
 
-	feedback := s.State.Feedback
-	playback := s.State.Playback
-
-	s.State.Sessions["replay-mix"] = s.Recommender.replayMix(
-		feedback,
-		playback,
-	)
-
-	s.State.Sessions["discover-mix"] = s.Recommender.discoverMix(
-		feedback,
-		playback,
-	)
-
-	likedIDs := make([]string, 0)
-	for id, value := range feedback {
-		if value == "like" {
-			if _, exists := s.Recommender.Tracks[id]; exists {
-				likedIDs = append(likedIDs, id)
-			}
+		recorder := &apiStatusRecorder{
+			ResponseWriter: w,
+			status:         http.StatusOK,
 		}
-	}
-	sort.Strings(likedIDs)
-	s.State.Sessions["liked"] = likedIDs
 
-	for clusterID, ids := range s.Recommender.Clusters {
-		playlistID := recommendationPlaylistID(clusterID)
+		next.ServeHTTP(recorder, r)
 
-		ranked := s.Recommender.rankedCluster(
-			ids,
-			feedback,
-			playback,
+		duration := time.Since(start)
+		requestID := middleware.GetReqID(r.Context())
+
+		fields := fmt.Sprintf(
+			"request_id=%s method=%s path=%s remote=%s status=%d bytes=%d duration=%s",
+			requestID,
+			r.Method,
+			r.URL.Path,
+			r.RemoteAddr,
+			recorder.status,
+			recorder.bytes,
+			duration,
 		)
 
-		s.State.Sessions[playlistID] = ranked
-	}
-
-	for playlistID, ids := range s.State.Sessions {
-		if len(ids) < BatchSize {
-			s.State.Offsets[playlistID] = len(ids)
-		} else {
-			s.State.Offsets[playlistID] = BatchSize
+		switch {
+		case recorder.status >= 500:
+			log.Printf("http: ERROR %s", fields)
+		case recorder.status >= 400:
+			log.Printf("http: WARN %s", fields)
+		default:
+			log.Printf("http: INFO %s", fields)
 		}
+	})
+}
+
+// ------------------------------------------------------------
+// HTTP HELPERS
+// ------------------------------------------------------------
+
+func decodeJSON(w http.ResponseWriter, r *http.Request, destination any, maxJSONBodySize int64) error {
+	r.Body = http.MaxBytesReader(w, r.Body, maxJSONBodySize)
+
+	decoder := json.NewDecoder(r.Body)
+
+	if err := decoder.Decode(destination); err != nil {
+		return err
 	}
 
-	if err := saveRecommendationState(s.State); err != nil {
-		log.Printf(
-			"playlists: failed to save session: %v",
-			err,
-		)
+	var extra any
+
+	if err := decoder.Decode(&extra); err != io.EOF {
+		if err == nil {
+			return errors.New("multiple JSON values")
+		}
+		return err
 	}
 
-	log.Printf(
-		"playlists: session generated: playlists=%d feedback=%d playback_tracks=%d duration=%s",
-		len(s.State.Sessions),
-		len(feedback),
-		len(playback),
-		time.Since(start),
-	)
+	return nil
+}
 
-	for id, tracks := range s.State.Sessions {
-		log.Printf(
-			"playlists: session: id=%s tracks=%d initial_offset=%d",
-			id,
-			len(tracks),
-			s.State.Offsets[id],
-		)
+func writeJSON(w http.ResponseWriter, status int, value any) {
+	w.Header().Set("Content-Type", "application/json; charset=utf-8")
+	w.WriteHeader(status)
+
+	if err := json.NewEncoder(w).Encode(value); err != nil {
+		log.Printf("http: JSON encode error: %v", err)
 	}
 }
 
-func (s *Service) tracksByIDs(ids []string) []models.Track {
-	result := make([]models.Track, 0, len(ids))
-
-	for _, id := range ids {
-		track, exists := s.Tracks[id]
-		if !exists {
-			continue
-		}
-
-		track.StreamURL = s.ServerURL + "/v1/stream/" + url.PathEscape(id)
-
-		if _, exists := s.Artworks[id]; exists {
-			track.ArtworkURL = s.ServerURL + "/v1/artwork/" + url.PathEscape(id)
-		}
-
-		result = append(result, track)
-	}
-
-	return result
+func playlistNotFound(w http.ResponseWriter) {
+	http.Error(w, "playlist not found", http.StatusNotFound)
 }
 
 // ------------------------------------------------------------
@@ -627,174 +426,12 @@ func (c *Controller) searchTracks(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, out)
 }
 
-// ------------------------------------------------------------
-// GET /v1/playlists
-// ------------------------------------------------------------
-
-type Controller struct {
-	Service *Service
-}
-
-func NewController(service *Service) *Controller {
-	return &Controller{Service: service}
-}
-
-// ------------------------------------------------------------
-// ROUTES
-// ------------------------------------------------------------
-
-func (c *Controller) Routes() http.Handler {
-	r := chi.NewRouter()
-
-	r.Use(middleware.RequestID)
-	r.Use(middleware.RealIP)
-	r.Use(apiRequestLogger)
-	r.Use(middleware.Recoverer)
-
-	r.Get("/v1/playlists", c.getPlaylists)
-	r.Get("/v1/playlists/{id}", c.getPlaylistTracksHandler)
-
-	r.Post("/v1/playlists/{id}/next", c.nextPlaylistBatch)
-	r.Post("/v1/recommendations/{id}/next", c.nextPlaylistBatch)
-
-	r.Put("/v1/me/tracks/{id}/feedback", c.setFeedback)
-	r.Post("/v1/me/tracks/{id}/playback-events", c.playbackEvent)
-
-	r.Get("/v1/tracks/{id}/similar", c.getSimilarTracks)
-	r.Get("/v1/tracks/search", c.searchTracks)
-
-	r.Get("/v1/stream/{id}", c.streamTrack)
-	r.Get("/v1/artwork/{id}", c.getArtwork)
-
-	return r
-}
-
-// ------------------------------------------------------------
-// HTTP LOGGING
-// ------------------------------------------------------------
-
-type apiStatusRecorder struct {
-	http.ResponseWriter
-	status      int
-	bytes       int
-	wroteHeader bool
-}
-
-func (w *apiStatusRecorder) WriteHeader(status int) {
-	if w.wroteHeader {
-		return
-	}
-
-	w.status = status
-	w.wroteHeader = true
-	w.ResponseWriter.WriteHeader(status)
-}
-
-func (w *apiStatusRecorder) Write(data []byte) (int, error) {
-	if !w.wroteHeader {
-		w.WriteHeader(http.StatusOK)
-	}
-
-	n, err := w.ResponseWriter.Write(data)
-	w.bytes += n
-
-	return n, err
-}
-
-func (w *apiStatusRecorder) Flush() {
-	if !w.wroteHeader {
-		w.WriteHeader(http.StatusOK)
-	}
-
-	if flusher, ok := w.ResponseWriter.(http.Flusher); ok {
-		flusher.Flush()
-	}
-}
-
-func (w *apiStatusRecorder) Unwrap() http.ResponseWriter {
-	return w.ResponseWriter
-}
-
-func apiRequestLogger(next http.Handler) http.Handler {
-	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		start := time.Now()
-
-		recorder := &apiStatusRecorder{
-			ResponseWriter: w,
-			status:         http.StatusOK,
-		}
-
-		next.ServeHTTP(recorder, r)
-
-		duration := time.Since(start)
-		requestID := middleware.GetReqID(r.Context())
-
-		fields := fmt.Sprintf(
-			"request_id=%s method=%s path=%s remote=%s status=%d bytes=%d duration=%s",
-			requestID,
-			r.Method,
-			r.URL.Path,
-			r.RemoteAddr,
-			recorder.status,
-			recorder.bytes,
-			duration,
-		)
-
-		switch {
-		case recorder.status >= 500:
-			log.Printf("http: ERROR %s", fields)
-		case recorder.status >= 400:
-			log.Printf("http: WARN %s", fields)
-		default:
-			log.Printf("http: INFO %s", fields)
-		}
-	})
-}
-
-// ------------------------------------------------------------
-// HTTP HELPERS
-// ------------------------------------------------------------
-
-func decodeJSON(w http.ResponseWriter, r *http.Request, destination any, maxJSONBodySize int64) error {
-	r.Body = http.MaxBytesReader(w, r.Body, maxJSONBodySize)
-
-	decoder := json.NewDecoder(r.Body)
-
-	if err := decoder.Decode(destination); err != nil {
-		return err
-	}
-
-	var extra any
-
-	if err := decoder.Decode(&extra); err != io.EOF {
-		if err == nil {
-			return errors.New("multiple JSON values")
-		}
-		return err
-	}
-
-	return nil
-}
-
-func writeJSON(w http.ResponseWriter, status int, value any) {
-	w.Header().Set("Content-Type", "application/json; charset=utf-8")
-	w.WriteHeader(status)
-
-	if err := json.NewEncoder(w).Encode(value); err != nil {
-		log.Printf("http: JSON encode error: %v", err)
-	}
-}
-
-func playlistNotFound(w http.ResponseWriter) {
-	http.Error(w, "playlist not found", http.StatusNotFound)
-}
-
 func (c *Controller) getPlaylists(w http.ResponseWriter, r *http.Request) {
 	start := time.Now()
 
 	c.Service.MU.Lock()
 
-	c.Service.startSessionLocked()
+	c.Service.StartSessionLocked()
 
 	result := make([]models.Playlist, 0, len(c.Service.Playlists))
 
@@ -865,13 +502,13 @@ func (c *Controller) getPlaylistTracksHandler(w http.ResponseWriter, r *http.Req
 		return
 	}
 
-	end := BatchSize
+	end := c.Service.BatchSize
 	if end > len(session) {
 		end = len(session)
 	}
 
 	ids := append([]string(nil), session[:end]...)
-	result := c.Service.tracksByIDs(ids)
+	result := c.Service.TracksByIDs(ids)
 
 	c.Service.MU.RUnlock()
 
@@ -927,7 +564,7 @@ func (c *Controller) nextPlaylistBatch(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	end := offset + BatchSize
+	end := offset + c.Service.BatchSize
 	if end > len(session) {
 		end = len(session)
 	}
@@ -937,7 +574,7 @@ func (c *Controller) nextPlaylistBatch(w http.ResponseWriter, r *http.Request) {
 	previousOffset := c.Service.State.Offsets[id]
 	c.Service.State.Offsets[id] = end
 
-	if err := saveRecommendationState(c.Service.State); err != nil {
+	if err := services.SaveRecommendationState(c.Service.State); err != nil {
 		c.Service.State.Offsets[id] = previousOffset
 		c.Service.MU.Unlock()
 
@@ -955,7 +592,7 @@ func (c *Controller) nextPlaylistBatch(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	result := c.Service.tracksByIDs(ids)
+	result := c.Service.TracksByIDs(ids)
 
 	c.Service.MU.Unlock()
 
@@ -992,21 +629,21 @@ func (c *Controller) getSimilarTracks(w http.ResponseWriter, r *http.Request) {
 		feedbackCopy[k] = v
 	}
 
-	playbackCopy := make(map[string][]PlaybackRecord, len(c.Service.State.Playback))
+	playbackCopy := make(map[string][]services.PlaybackRecord, len(c.Service.State.Playback))
 	for k, v := range c.Service.State.Playback {
 		playbackCopy[k] = v
 	}
 
 	c.Service.MU.RUnlock()
 
-	ids := c.Service.Recommender.similarTracks(
+	ids := c.Service.Recommender.SimilarTracks(
 		trackID,
 		feedbackCopy,
 		playbackCopy,
 	)
 
 	c.Service.MU.RLock()
-	result := c.Service.tracksByIDs(ids)
+	result := c.Service.TracksByIDs(ids)
 	c.Service.MU.RUnlock()
 
 	log.Printf(
@@ -1060,7 +697,7 @@ func (c *Controller) setFeedback(w http.ResponseWriter, r *http.Request) {
 
 	var req models.FeedbackRequest
 
-	if err := decodeJSON(w, r, &req, c.Service.maxJSONBodySize); err != nil {
+	if err := decodeJSON(w, r, &req, c.Service.MaxJSONBodySize); err != nil {
 		log.Printf(
 			"feedback: invalid request: track=%s error=%v",
 			trackID,
@@ -1121,13 +758,13 @@ func (c *Controller) setFeedback(w http.ResponseWriter, r *http.Request) {
 	if c.Service.State.Offsets == nil {
 		c.Service.State.Offsets = make(map[string]int)
 	}
-	if len(likedIDs) < BatchSize {
+	if len(likedIDs) < c.Service.BatchSize {
 		c.Service.State.Offsets["liked"] = len(likedIDs)
 	} else {
-		c.Service.State.Offsets["liked"] = BatchSize
+		c.Service.State.Offsets["liked"] = c.Service.BatchSize
 	}
 
-	if err := saveRecommendationState(c.Service.State); err != nil {
+	if err := services.SaveRecommendationState(c.Service.State); err != nil {
 		if hadOldValue {
 			c.Service.State.Feedback[trackID] = oldValue
 		} else {
@@ -1170,7 +807,7 @@ func (c *Controller) playbackEvent(w http.ResponseWriter, r *http.Request) {
 
 	var req models.PlaybackEventRequest
 
-	if err := decodeJSON(w, r, &req, c.Service.maxJSONBodySize); err != nil {
+	if err := decodeJSON(w, r, &req, c.Service.MaxJSONBodySize); err != nil {
 		log.Printf(
 			"playback: invalid request: track=%s error=%v",
 			trackID,
@@ -1206,23 +843,23 @@ func (c *Controller) playbackEvent(w http.ResponseWriter, r *http.Request) {
 	}
 
 	if c.Service.State.Playback == nil {
-		c.Service.State.Playback = make(map[string][]PlaybackRecord)
+		c.Service.State.Playback = make(map[string][]services.PlaybackRecord)
 	}
 
 	previous := append(
-		[]PlaybackRecord(nil),
+		[]services.PlaybackRecord(nil),
 		c.Service.State.Playback[trackID]...,
 	)
 
 	c.Service.State.Playback[trackID] = append(
 		c.Service.State.Playback[trackID],
-		PlaybackRecord{
+		services.PlaybackRecord{
 			Event: req.Event,
 			At:    time.Now(),
 		},
 	)
 
-	if err := saveRecommendationState(c.Service.State); err != nil {
+	if err := services.SaveRecommendationState(c.Service.State); err != nil {
 		c.Service.State.Playback[trackID] = previous
 
 		log.Printf(
