@@ -1,4 +1,4 @@
-package main
+package controllers
 
 import (
 	"encoding/json"
@@ -13,6 +13,8 @@ import (
 	"strconv"
 	"strings"
 	"time"
+
+	"github.com/netrabbit-off/rabbit-hole/pkg/models"
 )
 
 const (
@@ -58,7 +60,7 @@ type FeatureTrack struct {
 }
 
 type AudioTrack struct {
-	Track  Track
+	Track  models.Track
 	Vector []float64
 }
 
@@ -255,7 +257,7 @@ func loadAudioTracks() (map[string]AudioTrack, error) {
 			continue
 		}
 
-		track := Track{
+		track := models.Track{
 			ID:         item.ID,
 			Title:      cleanMetadata(item.Title),
 			Artist:     cleanMetadata(item.Artist),
