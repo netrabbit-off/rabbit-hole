@@ -1,6 +1,7 @@
 package services
 
 import (
+	"errors"
 	"fmt"
 	"log"
 	"net/http"
@@ -8,6 +9,7 @@ import (
 	"os"
 	"sort"
 	"strconv"
+	"strings"
 	"sync"
 	"time"
 
@@ -145,6 +147,115 @@ func (s *Service) loadArtworks() {
 		invalid,
 		time.Since(start),
 	)
+}
+
+// ------------------------------------------------------------
+// SEARCH
+// ------------------------------------------------------------
+func (s *Service) Search(query string) ([]models.Track, error) {
+	normQuery := utils.Normalize(query)
+	lowerQuery := strings.ToLower(query)
+	normTokens := strings.Fields(normQuery)
+	if len(normTokens) == 0 {
+		return nil, errors.New("no results found")
+	}
+
+	s.MU.RLock()
+
+	type scored struct {
+		track    models.Track
+		score    int
+		matched  int
+		coverage float64
+	}
+
+	results := make([]scored, 0)
+
+	totalTokens := len(normTokens)
+
+	for id, track := range s.Tracks {
+		titleRaw := strings.ToLower(track.Title)
+		artistRaw := strings.ToLower(track.Artist)
+		albumRaw := strings.ToLower(track.Album)
+
+		titleNorm := utils.Normalize(track.Title)
+		artistNorm := utils.Normalize(track.Artist)
+		albumNorm := utils.Normalize(track.Album)
+
+		titleScore, titleMatched := utils.ScoreField(titleRaw, titleNorm, normQuery, lowerQuery, normTokens)
+		artistScore, artistMatched := utils.ScoreField(artistRaw, artistNorm, normQuery, lowerQuery, normTokens)
+		albumScore, albumMatched := utils.ScoreField(albumRaw, albumNorm, normQuery, lowerQuery, normTokens)
+
+		matchedSet := make(map[string]bool)
+		for _, qt := range normTokens {
+			for _, fieldNorm := range []string{titleNorm, artistNorm, albumNorm} {
+				for _, ft := range strings.Fields(fieldNorm) {
+					if ft == qt ||
+						strings.HasPrefix(ft, qt) ||
+						strings.HasPrefix(qt, ft) ||
+						strings.Contains(ft, qt) ||
+						utils.Levenshtein(qt, ft) <= utils.MaxDist(qt) {
+						matchedSet[qt] = true
+						break
+					}
+				}
+				if matchedSet[qt] {
+					break
+				}
+			}
+		}
+
+		// persent of matched %
+		coverage := float64(len(matchedSet)) / float64(totalTokens)
+		if coverage < 1.0 {
+			continue
+		}
+
+		score := titleScore*3 + artistScore*2 + albumScore
+		if score == 0 {
+			continue
+		}
+
+		t := track
+		t.StreamURL = s.ServerURL + "/v1/stream/" + url.PathEscape(id)
+		if _, exists := s.Artworks[id]; exists {
+			t.ArtworkURL = s.ServerURL + "/v1/artwork/" + url.PathEscape(id)
+		}
+
+		results = append(results, scored{
+			track:    t,
+			score:    score,
+			matched:  titleMatched + artistMatched + albumMatched,
+			coverage: coverage,
+		})
+	}
+
+	s.MU.RUnlock()
+
+	sort.Slice(results, func(i, j int) bool {
+		if results[i].score == results[j].score {
+			if results[i].matched == results[j].matched {
+				if results[i].track.Title == results[j].track.Title {
+					return results[i].track.ID < results[j].track.ID
+				}
+				return results[i].track.Title < results[j].track.Title
+			}
+			return results[i].matched > results[j].matched
+		}
+		return results[i].score > results[j].score
+	})
+
+	const limit = 50
+	if len(results) > limit {
+		results = results[:limit]
+	}
+
+	out := make([]models.Track, 0, len(results))
+	for _, r := range results {
+		out = append(out, r.track)
+	}
+
+	return out, nil
 }
 
 // ------------------------------------------------------------
