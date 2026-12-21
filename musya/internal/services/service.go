@@ -58,7 +58,7 @@ func NewService(serverURL string, maxJSONBodySize int64, batchSize int, userID s
 		ServerURL:       serverURL,
 		MaxJSONBodySize: maxJSONBodySize,
 		BatchSize:       batchSize,
-		UserID:          serverURL,
+		UserID:          userID,
 	}
 
 	for id, audioTrack := range recommender.Tracks {
@@ -152,6 +152,7 @@ func (s *Service) loadArtworks() {
 // ------------------------------------------------------------
 // SEARCH
 // ------------------------------------------------------------
+
 func (s *Service) Search(query string) ([]models.Track, error) {
 	normQuery := utils.Normalize(query)
 	lowerQuery := strings.ToLower(query)
@@ -205,7 +206,6 @@ func (s *Service) Search(query string) ([]models.Track, error) {
 			}
 		}
 
-		// persent of matched %
 		coverage := float64(len(matchedSet)) / float64(totalTokens)
 		if coverage < 1.0 {
 			continue
@@ -284,11 +284,9 @@ func (s *Service) buildPlaylists() {
 	}
 
 	clusterIDs := make([]int, 0, len(s.Recommender.Clusters))
-
 	for clusterID := range s.Recommender.Clusters {
 		clusterIDs = append(clusterIDs, clusterID)
 	}
-
 	sort.Ints(clusterIDs)
 
 	for _, clusterID := range clusterIDs {
@@ -297,7 +295,7 @@ func (s *Service) buildPlaylists() {
 		s.Playlists[id] = models.Playlist{
 			ID:       id,
 			Title:    "Микс " + strconv.Itoa(clusterID+1),
-			Subtitle: "Персональная акустическая подборка",
+			Subtitle: "Персональная подборка",
 		}
 	}
 
@@ -306,168 +304,6 @@ func (s *Service) buildPlaylists() {
 		len(s.Playlists),
 		len(clusterIDs),
 	)
-}
-
-// startSessionLocked создаёт сессии только если их ещё нет.
-// Повторный GET /v1/playlists не сбрасывает пагинацию.
-// startSessionLocked создаёт недостающие сессии, не сбрасывая уже существующие.
-func (s *Service) StartSessionLocked() {
-	start := time.Now()
-
-	if s.State.Sessions == nil {
-		s.State.Sessions = make(map[string][]string)
-	}
-	if s.State.Offsets == nil {
-		s.State.Offsets = make(map[string]int)
-	}
-
-	// Если совсем нет сессий — создаём всё с нуля (как раньше).
-	if len(s.State.Sessions) == 0 {
-		s.resetSessionsLocked()
-		return
-	}
-
-	// Дозаполняем недостающие сессии (например, liked после обновления).
-	added := 0
-
-	if _, exists := s.State.Sessions["liked"]; !exists {
-		likedIDs := make([]string, 0)
-		for id, value := range s.State.Feedback {
-			if value == "like" {
-				if _, exists := s.Recommender.Tracks[id]; exists {
-					likedIDs = append(likedIDs, id)
-				}
-			}
-		}
-		sort.Strings(likedIDs)
-		s.State.Sessions["liked"] = likedIDs
-		if len(likedIDs) < BatchSize {
-			s.State.Offsets["liked"] = len(likedIDs)
-		} else {
-			s.State.Offsets["liked"] = BatchSize
-		}
-		added++
-	}
-
-	if _, exists := s.State.Sessions["replay-mix"]; !exists {
-		s.State.Sessions["replay-mix"] = s.Recommender.replayMix(
-			s.State.Feedback, s.State.Playback,
-		)
-		added++
-	}
-
-	if _, exists := s.State.Sessions["discover-mix"]; !exists {
-		s.State.Sessions["discover-mix"] = s.Recommender.discoverMix(
-			s.State.Feedback, s.State.Playback,
-		)
-		added++
-	}
-
-	for clusterID, ids := range s.Recommender.Clusters {
-		playlistID := recommendationPlaylistID(clusterID)
-		if _, exists := s.State.Sessions[playlistID]; exists {
-			continue
-		}
-		ranked := s.Recommender.rankedCluster(ids, s.State.Feedback, s.State.Playback)
-		s.State.Sessions[playlistID] = ranked
-		if len(ranked) < BatchSize {
-			s.State.Offsets[playlistID] = len(ranked)
-		} else {
-			s.State.Offsets[playlistID] = BatchSize
-		}
-		added++
-	}
-
-	if added > 0 {
-		if err := SaveRecommendationState(s.State); err != nil {
-			log.Printf("playlists: failed to save session: %v", err)
-		}
-		log.Printf(
-			"playlists: sessions added: added=%d total=%d duration=%s",
-			added, len(s.State.Sessions), time.Since(start),
-		)
-	} else {
-		log.Printf(
-			"playlists: session already initialized: playlists=%d duration=%s",
-			len(s.State.Sessions), time.Since(start),
-		)
-	}
-}
-
-// resetSessionsLocked полностью пересоздаёт сессии и сбрасывает offsets.
-func (s *Service) resetSessionsLocked() {
-	start := time.Now()
-
-	s.State.Sessions = make(map[string][]string)
-	s.State.Offsets = make(map[string]int)
-
-	feedback := s.State.Feedback
-	playback := s.State.Playback
-
-	s.State.Sessions["replay-mix"] = s.Recommender.replayMix(
-		feedback,
-		playback,
-	)
-
-	s.State.Sessions["discover-mix"] = s.Recommender.discoverMix(
-		feedback,
-		playback,
-	)
-
-	likedIDs := make([]string, 0)
-	for id, value := range feedback {
-		if value == "like" {
-			if _, exists := s.Recommender.Tracks[id]; exists {
-				likedIDs = append(likedIDs, id)
-			}
-		}
-	}
-	sort.Strings(likedIDs)
-	s.State.Sessions["liked"] = likedIDs
-
-	for clusterID, ids := range s.Recommender.Clusters {
-		playlistID := recommendationPlaylistID(clusterID)
-
-		ranked := s.Recommender.rankedCluster(
-			ids,
-			feedback,
-			playback,
-		)
-
-		s.State.Sessions[playlistID] = ranked
-	}
-
-	for playlistID, ids := range s.State.Sessions {
-		if len(ids) < BatchSize {
-			s.State.Offsets[playlistID] = len(ids)
-		} else {
-			s.State.Offsets[playlistID] = BatchSize
-		}
-	}
-
-	if err := SaveRecommendationState(s.State); err != nil {
-		log.Printf(
-			"playlists: failed to save session: %v",
-			err,
-		)
-	}
-
-	log.Printf(
-		"playlists: session generated: playlists=%d feedback=%d playback_tracks=%d duration=%s",
-		len(s.State.Sessions),
-		len(feedback),
-		len(playback),
-		time.Since(start),
-	)
-
-	for id, tracks := range s.State.Sessions {
-		log.Printf(
-			"playlists: session: id=%s tracks=%d initial_offset=%d",
-			id,
-			len(tracks),
-			s.State.Offsets[id],
-		)
-	}
 }
 
 func (s *Service) TracksByIDs(ids []string) []models.Track {
