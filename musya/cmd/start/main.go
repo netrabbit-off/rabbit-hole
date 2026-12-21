@@ -55,6 +55,7 @@ func main() {
 	var missingFiles int
 
 	for id, track := range service.Tracks {
+		// normalization and checking for available tracks
 		path, err := utils.AudioPath(track.File)
 		if err != nil {
 			log.Printf(
