@@ -1,9 +1,7 @@
 package controllers
 
 import (
-	"encoding/json"
 	"errors"
-	"io"
 	"log"
 	"net/http"
 	"net/url"
@@ -73,7 +71,7 @@ func (c *Controller) searchTracks(w http.ResponseWriter, r *http.Request) {
 	query := strings.TrimSpace(r.URL.Query().Get("q"))
 
 	if query == "" {
-		writeJSON(w, http.StatusOK, []models.Track{})
+		utils.WriteJSON(w, http.StatusOK, []models.Track{})
 		return
 	}
 
@@ -99,7 +97,7 @@ func (c *Controller) searchTracks(w http.ResponseWriter, r *http.Request) {
 	normTokens := strings.Fields(normQuery)
 
 	if len(normTokens) == 0 {
-		writeJSON(w, http.StatusOK, []models.Track{})
+		utils.WriteJSON(w, http.StatusOK, []models.Track{})
 		return
 	}
 
@@ -303,7 +301,7 @@ func (c *Controller) searchTracks(w http.ResponseWriter, r *http.Request) {
 		time.Since(start),
 	)
 
-	writeJSON(w, http.StatusOK, out)
+	utils.WriteJSON(w, http.StatusOK, out)
 }
 
 func (c *Controller) getPlaylists(w http.ResponseWriter, r *http.Request) {
@@ -352,7 +350,7 @@ func (c *Controller) getPlaylists(w http.ResponseWriter, r *http.Request) {
 		time.Since(start),
 	)
 
-	writeJSON(w, http.StatusOK, result)
+	utils.WriteJSON(w, http.StatusOK, result)
 }
 
 // ------------------------------------------------------------
@@ -367,7 +365,7 @@ func (c *Controller) getPlaylistTracksHandler(w http.ResponseWriter, r *http.Req
 
 	if _, exists := c.Service.Playlists[id]; !exists {
 		c.Service.MU.RUnlock()
-		playlistNotFound(w)
+		utils.PlaylistNotFound(w)
 		return
 	}
 
@@ -399,7 +397,7 @@ func (c *Controller) getPlaylistTracksHandler(w http.ResponseWriter, r *http.Req
 		time.Since(start),
 	)
 
-	writeJSON(w, http.StatusOK, result)
+	utils.WriteJSON(w, http.StatusOK, result)
 }
 
 // ------------------------------------------------------------
@@ -414,7 +412,7 @@ func (c *Controller) nextPlaylistBatch(w http.ResponseWriter, r *http.Request) {
 
 	if _, exists := c.Service.Playlists[id]; !exists {
 		c.Service.MU.Unlock()
-		playlistNotFound(w)
+		utils.PlaylistNotFound(w)
 		return
 	}
 
@@ -440,7 +438,7 @@ func (c *Controller) nextPlaylistBatch(w http.ResponseWriter, r *http.Request) {
 			len(session),
 		)
 
-		writeJSON(w, http.StatusOK, []models.Track{})
+		utils.WriteJSON(w, http.StatusOK, []models.Track{})
 		return
 	}
 
@@ -485,7 +483,7 @@ func (c *Controller) nextPlaylistBatch(w http.ResponseWriter, r *http.Request) {
 		time.Since(start),
 	)
 
-	writeJSON(w, http.StatusOK, result)
+	utils.WriteJSON(w, http.StatusOK, result)
 }
 
 // ------------------------------------------------------------
@@ -533,7 +531,7 @@ func (c *Controller) getSimilarTracks(w http.ResponseWriter, r *http.Request) {
 		time.Since(start),
 	)
 
-	writeJSON(w, http.StatusOK, result)
+	utils.WriteJSON(w, http.StatusOK, result)
 }
 
 // ------------------------------------------------------------
@@ -577,7 +575,7 @@ func (c *Controller) setFeedback(w http.ResponseWriter, r *http.Request) {
 
 	var req models.FeedbackRequest
 
-	if err := decodeJSON(w, r, &req, c.Service.MaxJSONBodySize); err != nil {
+	if err := utils.DecodeJSON(w, r, &req, c.Service.MaxJSONBodySize); err != nil {
 		log.Printf(
 			"feedback: invalid request: track=%s error=%v",
 			trackID,
@@ -687,7 +685,7 @@ func (c *Controller) playbackEvent(w http.ResponseWriter, r *http.Request) {
 
 	var req models.PlaybackEventRequest
 
-	if err := decodeJSON(w, r, &req, c.Service.MaxJSONBodySize); err != nil {
+	if err := utils.DecodeJSON(w, r, &req, c.Service.MaxJSONBodySize); err != nil {
 		log.Printf(
 			"playback: invalid request: track=%s error=%v",
 			trackID,
