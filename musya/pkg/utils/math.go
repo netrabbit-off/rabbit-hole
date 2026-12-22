@@ -98,3 +98,19 @@ func SquaredDistance(a, b []float64) float64 {
 
 	return result
 }
+
+func CalculateClastersCount(idsCount, maxClusters int) int {
+	k := int(math.Sqrt(float64(idsCount) / 2))
+
+	if k < 2 {
+		k = 2
+	}
+	if k > maxClusters {
+		k = maxClusters
+	}
+	if k > idsCount {
+		k = idsCount
+	}
+
+	return k
+}

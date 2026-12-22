@@ -36,11 +36,12 @@ type Recommender struct {
 // CLUSTERING
 // ------------------------------------------------------------
 
+// vectors = { "id": [51 vectors], ... }
+// out = { "1": [track, ...], ... }
 func clusterTracks(vectors map[string][]float64) map[int][]string {
 	start := time.Now()
 
 	ids := make([]string, 0, len(vectors))
-
 	for id, vector := range vectors {
 		if len(vector) != featureDimensions {
 			log.Printf(
@@ -50,17 +51,14 @@ func clusterTracks(vectors map[string][]float64) map[int][]string {
 			)
 			continue
 		}
-
 		ids = append(ids, id)
 	}
-
 	sort.Strings(ids)
 
 	if len(ids) == 0 {
 		log.Printf("recommendations: clustering skipped: no vectors")
 		return map[int][]string{}
 	}
-
 	if len(ids) == 1 {
 		log.Printf("recommendations: clustering skipped: only one track")
 
@@ -69,20 +67,7 @@ func clusterTracks(vectors map[string][]float64) map[int][]string {
 		}
 	}
 
-	k := int(math.Sqrt(float64(len(ids)) / 2))
-
-	if k < 2 {
-		k = 2
-	}
-
-	if k > MaxClusters {
-		k = MaxClusters
-	}
-
-	if k > len(ids) {
-		k = len(ids)
-	}
-
+	k := utils.CalculateClastersCount(len(ids), MaxClusters)
 	log.Printf(
 		"recommendations: clustering started: tracks=%d clusters=%d",
 		len(ids),
@@ -93,59 +78,56 @@ func clusterTracks(vectors map[string][]float64) map[int][]string {
 
 	centroids := make([][]float64, k)
 
-	// K-means++ initialization.
+	// ----- K-means++ initialization -----
+
+	// random track is first centroid
 	centroids[0] = append(
 		[]float64(nil),
 		vectors[ids[rng.Intn(len(ids))]]...,
 	)
 
+	// init centroids
 	for c := 1; c < k; c++ {
+		// находим минимальные расстояния от центроидов до треков
 		distances := make([]float64, len(ids))
-
 		var total float64
-
 		for i, id := range ids {
 			minimum := math.MaxFloat64
-
 			for j := 0; j < c; j++ {
 				distance := utils.SquaredDistance(
 					vectors[id],
 					centroids[j],
 				)
-
 				if distance < minimum {
 					minimum = distance
 				}
 			}
-
 			distances[i] = minimum
 			total += minimum
 		}
-
 		if total == 0 {
 			centroids[c] = append(
 				[]float64(nil),
 				vectors[ids[c]]...,
 			)
-
 			continue
 		}
 
+		// генерируем случайный радиус в котором будем искать новый центроид
 		target := rng.Float64() * total
-
-		var accumulated float64
-
+		// ищем трек ближайший к границе радиуса и назначаем его новым центроидом
+		var accumulated float64 // аккумулятор
 		chosen := 0
-
+		// проходим дистанции и накапливаем
 		for i, distance := range distances {
 			accumulated += distance
 
+			// как только аккумулятор превосходит радиус - текущий трек назначается новым центроидом
 			if accumulated >= target {
 				chosen = i
 				break
 			}
 		}
-
 		centroids[c] = append(
 			[]float64(nil),
 			vectors[ids[chosen]]...,
@@ -153,68 +135,67 @@ func clusterTracks(vectors map[string][]float64) map[int][]string {
 	}
 
 	// -1 гарантирует, что первая итерация назначит все треки.
+	// Ведь изначально массив забит нулями, а значит все треки относятся 0 кластеру
 	assignments := make([]int, len(ids))
-
 	for i := range assignments {
 		assignments[i] = -1
 	}
 
 	iterations := 0
-
 	for iteration := 0; iteration < 30; iteration++ {
 		iterations++
 
+		// перебираем все треки и находим им самый подходящий кластер
 		changed := false
-
 		for i, id := range ids {
 			bestCluster := 0
 			bestDistance := math.MaxFloat64
 
+			// назначаем каждому треку ближайший кластер
 			for c := 0; c < k; c++ {
 				distance := utils.SquaredDistance(
 					vectors[id],
 					centroids[c],
 				)
-
 				if distance < bestDistance {
 					bestDistance = distance
 					bestCluster = c
 				}
 			}
 
+			// если кластер поменялся с последней итерации - по новой, Миша, все хуйня
 			if assignments[i] != bestCluster {
 				assignments[i] = bestCluster
 				changed = true
 			}
 		}
 
-		sums := make([][]float64, k)
 		counts := make([]int, k)
-
-		for c := range sums {
+		sums := make([][]float64, k)
+		for c := range sums { // заполняем нулями, чтобы компилятор не дал черенком от лопаты по хребтине
 			sums[c] = make([]float64, featureDimensions)
 		}
 
+		// перебираем треки и считаем сумму векторов и кол-во треков
 		for i, id := range ids {
 			cluster := assignments[i]
-
 			counts[cluster]++
-
 			for d, value := range vectors[id] {
 				sums[cluster][d] += value
 			}
 		}
 
+		// находим новые центроиды
 		for c := 0; c < k; c++ {
 			if counts[c] == 0 {
 				continue
 			}
-
 			for d := range sums[c] {
-				centroids[c][d] = sums[c][d] / float64(counts[c])
+				centroids[c][d] = sums[c][d] / float64(counts[c]) // new centroid
 			}
 		}
 
+		// if clusters is stabled => exit
 		if !changed {
 			break
 		}
@@ -222,17 +203,20 @@ func clusterTracks(vectors map[string][]float64) map[int][]string {
 
 	result := make(map[int][]string)
 
+	// сейчас есть map[track]cluster - а нам нужно map[cluster][]track
+	// перебираем треки
 	for i, id := range ids {
+		// кластером назначается кластер текущего трека
 		cluster := assignments[i]
+		// к кластеру добавляем трек
 		result[cluster] = append(result[cluster], id)
 	}
 
 	type group struct {
 		ids []string
 	}
-
+	// упаковываем кластеры в группы для удобства сортировки + отбрасываем пустые кластеры
 	groups := make([]group, 0, len(result))
-
 	for _, clusterIDs := range result {
 		if len(clusterIDs) > 0 {
 			groups = append(groups, group{
@@ -241,16 +225,16 @@ func clusterTracks(vectors map[string][]float64) map[int][]string {
 		}
 	}
 
+	// сортируем кластеры по количеству треков в них
 	sort.Slice(groups, func(i, j int) bool {
 		if len(groups[i].ids) == len(groups[j].ids) {
 			return groups[i].ids[0] < groups[j].ids[0]
 		}
-
 		return len(groups[i].ids) > len(groups[j].ids)
 	})
 
+	// упаковывем группы в перенумерованную мапу
 	renumbered := make(map[int][]string)
-
 	for i, group := range groups {
 		renumbered[i] = group.ids
 	}
