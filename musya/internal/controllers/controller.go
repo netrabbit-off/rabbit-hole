@@ -292,7 +292,7 @@ func (c *Controller) getSimilarTracks(w http.ResponseWriter, r *http.Request) {
 		feedbackCopy[k] = v
 	}
 
-	playbackCopy := make(map[string][]services.PlaybackRecord, len(c.Service.State.Playback))
+	playbackCopy := make(map[string][]models.PlaybackRecord, len(c.Service.State.Playback))
 	for k, v := range c.Service.State.Playback {
 		playbackCopy[k] = v
 	}
@@ -506,17 +506,17 @@ func (c *Controller) playbackEvent(w http.ResponseWriter, r *http.Request) {
 	}
 
 	if c.Service.State.Playback == nil {
-		c.Service.State.Playback = make(map[string][]services.PlaybackRecord)
+		c.Service.State.Playback = make(map[string][]models.PlaybackRecord)
 	}
 
 	previous := append(
-		[]services.PlaybackRecord(nil),
+		[]models.PlaybackRecord(nil),
 		c.Service.State.Playback[trackID]...,
 	)
 
 	c.Service.State.Playback[trackID] = append(
 		c.Service.State.Playback[trackID],
-		services.PlaybackRecord{
+		models.PlaybackRecord{
 			Event: req.Event,
 			At:    time.Now(),
 		},

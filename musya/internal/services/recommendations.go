@@ -28,56 +28,8 @@ const (
 
 const featureDimensions = 51
 
-type LibraryFileData struct {
-	Tracks []LibraryTrack `json:"tracks"`
-}
-
-type LibraryTrack struct {
-	ID         string `json:"id"`
-	Path       string `json:"path"`
-	Title      string `json:"title"`
-	Artist     string `json:"artist"`
-	Album      string `json:"album"`
-	DurationMs int64  `json:"duration_ms"`
-	File       struct {
-		Size       int64  `json:"size"`
-		ModifiedAt string `json:"modified_at"`
-	} `json:"file"`
-}
-
-type FeatureFileData struct {
-	Tracks []FeatureTrack `json:"tracks"`
-}
-
-type FeatureTrack struct {
-	ID     string    `json:"id"`
-	Path   string    `json:"path"`
-	Vector []float64 `json:"vector"`
-	Source struct {
-		Size    int64 `json:"size"`
-		MTimeNS int64 `json:"mtime_ns"`
-	} `json:"source"`
-}
-
-type AudioTrack struct {
-	Track  models.Track
-	Vector []float64
-}
-
-type PlaybackRecord struct {
-	Event string    `json:"event"`
-	At    time.Time `json:"at"`
-}
-
-type RecommendationState struct {
-	Feedback map[string]string           `json:"feedback"`
-	Playback map[string][]PlaybackRecord `json:"playback"`
-	Sessions map[string][]string         `json:"sessions"`
-	Offsets  map[string]int              `json:"offsets"`
-}
-
 type Recommender struct {
-	Tracks   map[string]AudioTrack
+	Tracks   map[string]models.AudioTrack
 	Vectors  map[string][]float64
 	Clusters map[int][]string
 	Scaled   map[string][]float64
@@ -110,7 +62,7 @@ func cleanMetadata(value string) string {
 // DATA LOADING
 // ------------------------------------------------------------
 
-func loadLibrary() ([]LibraryTrack, error) {
+func loadLibrary() ([]models.LibraryTrack, error) {
 	start := time.Now()
 
 	data, err := os.ReadFile(LibraryFile)
@@ -118,7 +70,7 @@ func loadLibrary() ([]LibraryTrack, error) {
 		return nil, fmt.Errorf("read library: %w", err)
 	}
 
-	var library LibraryFileData
+	var library models.LibraryFileData
 
 	if err := json.Unmarshal(data, &library); err != nil {
 		return nil, fmt.Errorf("decode library: %w", err)
@@ -134,7 +86,7 @@ func loadLibrary() ([]LibraryTrack, error) {
 	return library.Tracks, nil
 }
 
-func loadFeatures() ([]FeatureTrack, error) {
+func loadFeatures() ([]models.FeatureTrack, error) {
 	start := time.Now()
 
 	data, err := os.ReadFile(FeaturesFile)
@@ -142,7 +94,7 @@ func loadFeatures() ([]FeatureTrack, error) {
 		return nil, fmt.Errorf("read features: %w", err)
 	}
 
-	var features FeatureFileData
+	var features models.FeatureFileData
 
 	if err := json.Unmarshal(data, &features); err != nil {
 		return nil, fmt.Errorf("decode features: %w", err)
@@ -158,7 +110,7 @@ func loadFeatures() ([]FeatureTrack, error) {
 	return features.Tracks, nil
 }
 
-func featureIsCurrent(library LibraryTrack, feature FeatureTrack) bool {
+func featureIsCurrent(library models.LibraryTrack, feature models.FeatureTrack) bool {
 	if library.File.Size > 0 &&
 		feature.Source.Size > 0 &&
 		library.File.Size != feature.Source.Size {
@@ -184,7 +136,7 @@ func featureIsCurrent(library LibraryTrack, feature FeatureTrack) bool {
 	return difference < int64(time.Second)
 }
 
-func loadAudioTracks() (map[string]AudioTrack, error) {
+func loadAudioTracks() (map[string]models.AudioTrack, error) {
 	start := time.Now()
 
 	library, err := loadLibrary()
@@ -203,7 +155,7 @@ func loadAudioTracks() (map[string]AudioTrack, error) {
 		len(features),
 	)
 
-	featureByID := make(map[string]FeatureTrack, len(features))
+	featureByID := make(map[string]models.FeatureTrack, len(features))
 
 	duplicateFeatures := 0
 
@@ -222,7 +174,7 @@ func loadAudioTracks() (map[string]AudioTrack, error) {
 		)
 	}
 
-	result := make(map[string]AudioTrack)
+	result := make(map[string]models.AudioTrack)
 
 	var (
 		missingFeatures int
@@ -300,7 +252,7 @@ func loadAudioTracks() (map[string]AudioTrack, error) {
 			continue
 		}
 
-		result[item.ID] = AudioTrack{
+		result[item.ID] = models.AudioTrack{
 			Track:  track,
 			Vector: vector,
 		}
@@ -330,7 +282,7 @@ func loadAudioTracks() (map[string]AudioTrack, error) {
 // VECTOR NORMALIZATION
 // ------------------------------------------------------------
 
-func normalizeVectors(tracks map[string]AudioTrack) map[string][]float64 {
+func normalizeVectors(tracks map[string]models.AudioTrack) map[string][]float64 {
 	start := time.Now()
 
 	if len(tracks) == 0 {
@@ -731,7 +683,7 @@ func (r *Recommender) trackIDs() []string {
 func (r *Recommender) rankedCluster(
 	ids []string,
 	feedback map[string]string,
-	playback map[string][]PlaybackRecord,
+	playback map[string][]models.PlaybackRecord,
 ) []string {
 	start := time.Now()
 
@@ -800,7 +752,7 @@ func (r *Recommender) rankedCluster(
 
 func (r *Recommender) replayMix(
 	feedback map[string]string,
-	playback map[string][]PlaybackRecord,
+	playback map[string][]models.PlaybackRecord,
 ) []string {
 	start := time.Now()
 
@@ -886,7 +838,7 @@ func (r *Recommender) replayMix(
 
 func (r *Recommender) discoverMix(
 	feedback map[string]string,
-	playback map[string][]PlaybackRecord,
+	playback map[string][]models.PlaybackRecord,
 ) []string {
 	start := time.Now()
 
@@ -1009,7 +961,7 @@ func (r *Recommender) discoverMix(
 func (r *Recommender) SimilarTracks(
 	trackID string,
 	feedback map[string]string,
-	playback map[string][]PlaybackRecord,
+	playback map[string][]models.PlaybackRecord,
 ) []string {
 	start := time.Now()
 
@@ -1089,12 +1041,12 @@ func (r *Recommender) SimilarTracks(
 // STATE
 // ------------------------------------------------------------
 
-func LoadRecommendationState() RecommendationState {
+func LoadRecommendationState() models.RecommendationState {
 	start := time.Now()
 
-	state := RecommendationState{
+	state := models.RecommendationState{
 		Feedback: make(map[string]string),
-		Playback: make(map[string][]PlaybackRecord),
+		Playback: make(map[string][]models.PlaybackRecord),
 		Sessions: make(map[string][]string),
 		Offsets:  make(map[string]int),
 	}
@@ -1121,9 +1073,9 @@ func LoadRecommendationState() RecommendationState {
 			err,
 		)
 
-		state = RecommendationState{
+		state = models.RecommendationState{
 			Feedback: make(map[string]string),
-			Playback: make(map[string][]PlaybackRecord),
+			Playback: make(map[string][]models.PlaybackRecord),
 			Sessions: make(map[string][]string),
 			Offsets:  make(map[string]int),
 		}
@@ -1136,7 +1088,7 @@ func LoadRecommendationState() RecommendationState {
 	}
 
 	if state.Playback == nil {
-		state.Playback = make(map[string][]PlaybackRecord)
+		state.Playback = make(map[string][]models.PlaybackRecord)
 	}
 
 	if state.Sessions == nil {
@@ -1158,7 +1110,7 @@ func LoadRecommendationState() RecommendationState {
 	return state
 }
 
-func SaveRecommendationState(state RecommendationState) error {
+func SaveRecommendationState(state models.RecommendationState) error {
 	start := time.Now()
 
 	data, err := json.MarshalIndent(state, "", "  ")

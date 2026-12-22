@@ -26,7 +26,7 @@ type Service struct {
 	Artworks  map[string]models.Artwork
 
 	Recommender *Recommender
-	State       RecommendationState
+	State       models.RecommendationState
 
 	ServerURL       string
 	MaxJSONBodySize int64
