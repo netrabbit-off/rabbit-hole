@@ -331,6 +331,7 @@ func (r *Recommender) rankedCluster(
 	disliked := 0
 
 	for _, id := range ids {
+		// отбрасываем непонравившееся треки
 		if feedback[id] == "dislike" {
 			disliked++
 			continue
@@ -346,6 +347,7 @@ func (r *Recommender) rankedCluster(
 			value += 100
 		}
 
+		// начисляем очки за прослушивание
 		for _, event := range playback[id] {
 			if event.Event != "play" && event.Event != "ended" {
 				continue
@@ -363,6 +365,7 @@ func (r *Recommender) rankedCluster(
 		return value
 	}
 
+	// сортируем по убиванию очков
 	sort.SliceStable(result, func(i, j int) bool {
 		left := score(result[i])
 		right := score(result[j])
@@ -406,6 +409,7 @@ func (r *Recommender) replayMix(
 	unplayed := 0
 
 	for id := range r.Tracks {
+		// отбрасываем непонравившееся треки
 		if feedback[id] == "dislike" {
 			disliked++
 			continue
@@ -413,6 +417,7 @@ func (r *Recommender) replayMix(
 
 		score := 0.0
 
+		// начисляем очки за прослушивание
 		for _, event := range playback[id] {
 			if event.Event != "play" && event.Event != "ended" {
 				continue
@@ -431,6 +436,7 @@ func (r *Recommender) replayMix(
 			}
 		}
 
+		// начисляем очки за лайк
 		if feedback[id] == "like" {
 			score += 0.5
 		}
@@ -445,6 +451,7 @@ func (r *Recommender) replayMix(
 		}
 	}
 
+	// сортируем по убыванию очков
 	sort.Slice(items, func(i, j int) bool {
 		if items[i].score == items[j].score {
 			return items[i].id < items[j].id
@@ -484,7 +491,9 @@ func (r *Recommender) discoverMix(
 	var profile []float64
 	count := 0
 
+	// составляем музыкальный профиль
 	for id, value := range feedback {
+		// отбрасываем непонравившиеся треки
 		if value != "like" {
 			continue
 		}
@@ -562,6 +571,7 @@ func (r *Recommender) discoverMix(
 		})
 	}
 
+	// сортируем по соответствию вкусов
 	sort.Slice(items, func(i, j int) bool {
 		if items[i].distance == items[j].distance {
 			return items[i].id < items[j].id
