@@ -14,9 +14,9 @@ func LoadRecommendationState() models.RecommendationState {
 	state, _ := utils.GetState()
 	log.Printf(
 		"recommendations: state loaded: feedback=%d playback_tracks=%d sessions=%d duration=%s",
-		len(state.Feedback),
-		len(state.Playback),
-		len(state.Sessions),
+		len(state.Feedback.Items),
+		len(state.Playback.Items),
+		len(state.Sessions.Items),
 		time.Since(start),
 	)
 

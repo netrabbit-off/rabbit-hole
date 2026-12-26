@@ -12,10 +12,10 @@ var StateFile = "recommender_state.json"
 
 func GetState() (models.RecommendationState, error) {
 	state := models.RecommendationState{
-		Feedback: make(map[string]string),
-		Playback: make(map[string][]models.PlaybackRecord),
-		Sessions: make(map[string][]string),
-		Offsets:  make(map[string]int),
+		Feedback: models.FeedbackState{},
+		Playback: models.PlaybackState{},
+		Sessions: models.SessionState{},
+		Offsets:  models.OffsetState{},
 	}
 	data, err := os.ReadFile(StateFile)
 	if err != nil {
@@ -39,27 +39,14 @@ func GetState() (models.RecommendationState, error) {
 			err,
 		)
 
-		state = models.RecommendationState{
-			Feedback: make(map[string]string),
-			Playback: make(map[string][]models.PlaybackRecord),
-			Sessions: make(map[string][]string),
-			Offsets:  make(map[string]int),
+		state := models.RecommendationState{
+			Feedback: models.FeedbackState{},
+			Playback: models.PlaybackState{},
+			Sessions: models.SessionState{},
+			Offsets:  models.OffsetState{},
 		}
 
 		return state, err
-	}
-
-	if state.Feedback == nil {
-		state.Feedback = make(map[string]string)
-	}
-	if state.Playback == nil {
-		state.Playback = make(map[string][]models.PlaybackRecord)
-	}
-	if state.Sessions == nil {
-		state.Sessions = make(map[string][]string)
-	}
-	if state.Offsets == nil {
-		state.Offsets = make(map[string]int)
 	}
 
 	return state, nil
