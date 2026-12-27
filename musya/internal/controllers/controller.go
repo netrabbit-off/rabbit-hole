@@ -58,6 +58,7 @@ func (c *Controller) Routes() http.Handler {
 	r.Get("/v1/stream/{id}", c.streamTrack)
 	r.Get("/v1/artwork/{id}", c.getArtwork)
 
+	r.Get("/v1/me/feedback", c.GetFeedback)
 	return r
 }
 
@@ -650,4 +651,16 @@ func (c *Controller) streamTrack(w http.ResponseWriter, r *http.Request) {
 		info.Size(),
 		time.Since(start),
 	)
+}
+
+func (c *Controller) GetFeedback(w http.ResponseWriter, r *http.Request) {
+	c.Service.MU.RLock()
+	defer c.Service.MU.RUnlock()
+
+	fb := c.Service.State.Feedback[c.Service.UserID].Items
+	if fb == nil {
+		utils.WriteJSON(w, http.StatusOK, map[string]string{})
+		return
+	}
+	utils.WriteJSON(w, http.StatusOK, fb)
 }
