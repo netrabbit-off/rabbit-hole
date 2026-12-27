@@ -12,10 +12,10 @@ var StateFile = "recommender_state.json"
 
 func GetState() (models.RecommendationState, error) {
 	state := models.RecommendationState{
-		Feedback: models.FeedbackState{},
-		Playback: models.PlaybackState{},
-		Sessions: models.SessionState{},
-		Offsets:  models.OffsetState{},
+		Feedback: map[string]models.FeedbackState{},
+		Playback: map[string]models.PlaybackState{},
+		Sessions: map[string]models.SessionState{},
+		Offsets:  map[string]models.OffsetState{},
 	}
 	data, err := os.ReadFile(StateFile)
 	if err != nil {
@@ -40,10 +40,10 @@ func GetState() (models.RecommendationState, error) {
 		)
 
 		state := models.RecommendationState{
-			Feedback: models.FeedbackState{},
-			Playback: models.PlaybackState{},
-			Sessions: models.SessionState{},
-			Offsets:  models.OffsetState{},
+			Feedback: map[string]models.FeedbackState{},
+			Playback: map[string]models.PlaybackState{},
+			Sessions: map[string]models.SessionState{},
+			Offsets:  map[string]models.OffsetState{},
 		}
 
 		return state, err

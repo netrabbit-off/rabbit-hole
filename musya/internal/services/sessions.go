@@ -18,10 +18,10 @@ func (s *Service) buildSessionLocked(playlistID string) []string {
 		return s.buildLikedIDsLocked()
 
 	case "replay-mix":
-		return s.Recommender.replayMix(s.State.Feedback.Items, s.State.Playback.Items)
+		return s.Recommender.replayMix(s.State.Feedback[s.UserID].Items, s.State.Playback[s.UserID].Items)
 
 	case "discover-mix":
-		return s.Recommender.discoverMix(s.State.Feedback.Items, s.State.Playback.Items)
+		return s.Recommender.discoverMix(s.State.Feedback[s.UserID].Items, s.State.Playback[s.UserID].Items)
 
 	default:
 		if strings.HasPrefix(playlistID, "mix-") {
@@ -33,7 +33,7 @@ func (s *Service) buildSessionLocked(playlistID string) []string {
 			if !ok {
 				return nil
 			}
-			return s.Recommender.rankedCluster(ids, s.State.Feedback.Items, s.State.Playback.Items)
+			return s.Recommender.rankedCluster(ids, s.State.Feedback[s.UserID].Items, s.State.Playback[s.UserID].Items)
 		}
 		return nil
 	}
@@ -43,7 +43,7 @@ func (s *Service) buildSessionLocked(playlistID string) []string {
 // в стабильном порядке (по ID).
 func (s *Service) buildLikedIDsLocked() []string {
 	likedIDs := make([]string, 0)
-	for id, value := range s.State.Feedback.Items {
+	for id, value := range s.State.Feedback[s.UserID].Items {
 		if value == "like" {
 			if _, exists := s.Recommender.Tracks[id]; exists {
 				likedIDs = append(likedIDs, id)
@@ -70,23 +70,23 @@ func clusterIDFromPlaylist(playlistID string) (int, error) {
 
 // initStateMapsLocked гарантирует, что карты Sessions и Offsets не nil.
 func (s *Service) initStateMapsLocked() {
-	if s.State.Sessions.Items == nil {
-		s.State.Sessions = models.SessionState{Items: map[string][]string{}}
+	if s.State.Sessions[s.UserID].Items == nil {
+		s.State.Sessions[s.UserID] = models.SessionState{Items: map[string][]string{}}
 	}
-	if s.State.Offsets.Items == nil {
-		s.State.Offsets = models.OffsetState{Items: map[string]int{}}
+	if s.State.Offsets[s.UserID].Items == nil {
+		s.State.Offsets[s.UserID] = models.OffsetState{Items: map[string]int{}}
 	}
 }
 
 // EnsureSessionLocked создаёт сессию для одного плейлиста, если её ещё нет.
 // Возвращает true, если сессия была создана.
 func (s *Service) EnsureSessionLocked(playlistID string) bool {
-	if _, exists := s.State.Sessions.Items[playlistID]; exists {
+	if _, exists := s.State.Sessions[s.UserID].Items[playlistID]; exists {
 		return false
 	}
 	ids := s.buildSessionLocked(playlistID)
-	s.State.Sessions.Items[playlistID] = ids
-	s.State.Offsets.Items[playlistID] = s.initialOffset(len(ids))
+	s.State.Sessions[s.UserID].Items[playlistID] = ids
+	s.State.Offsets[s.UserID].Items[playlistID] = s.initialOffset(len(ids))
 	return true
 }
 
@@ -103,7 +103,7 @@ func (s *Service) StartSessionLocked() {
 	start := time.Now()
 	s.initStateMapsLocked()
 
-	if len(s.State.Sessions.Items) == 0 {
+	if len(s.State.Sessions[s.UserID].Items) == 0 {
 		s.ResetSessionsLocked()
 		return
 	}
@@ -121,22 +121,27 @@ func (s *Service) StartSessionLocked() {
 		}
 		log.Printf(
 			"playlists: sessions added: added=%d total=%d duration=%s",
-			added, len(s.State.Sessions.Items), time.Since(start),
+			added, len(s.State.Sessions[s.UserID].Items), time.Since(start),
 		)
 	} else {
 		log.Printf(
 			"playlists: session already initialized: playlists=%d duration=%s",
-			len(s.State.Sessions.Items), time.Since(start),
+			len(s.State.Sessions[s.UserID].Items), time.Since(start),
 		)
 	}
 }
 
 // ResetSessionsLocked полностью пересоздаёт сессии и сбрасывает offsets.
+// ResetSessionsLocked полностью пересоздаёт сессии и сбрасывает offsets.
 func (s *Service) ResetSessionsLocked() {
 	start := time.Now()
 
-	s.State.Sessions = models.SessionState{}
-	s.State.Offsets = models.OffsetState{}
+	s.State.Sessions[s.UserID] = models.SessionState{
+		Items: make(map[string][]string),
+	}
+	s.State.Offsets[s.UserID] = models.OffsetState{
+		Items: make(map[string]int),
+	}
 
 	for playlistID := range s.Playlists {
 		s.EnsureSessionLocked(playlistID)
@@ -148,18 +153,18 @@ func (s *Service) ResetSessionsLocked() {
 
 	log.Printf(
 		"playlists: session generated: playlists=%d feedback=%d playback_tracks=%d duration=%s",
-		len(s.State.Sessions.Items),
-		len(s.State.Feedback.Items),
-		len(s.State.Playback.Items),
+		len(s.State.Sessions[s.UserID].Items),
+		len(s.State.Feedback[s.UserID].Items),
+		len(s.State.Playback[s.UserID].Items),
 		time.Since(start),
 	)
 
-	for id, tracks := range s.State.Sessions.Items {
+	for id, tracks := range s.State.Sessions[s.UserID].Items {
 		log.Printf(
 			"playlists: session: id=%s tracks=%d initial_offset=%d",
 			id,
 			len(tracks),
-			s.State.Offsets.Items[id],
+			s.State.Offsets[s.UserID].Items[id],
 		)
 	}
 }
@@ -168,8 +173,8 @@ func (s *Service) ResetSessionsLocked() {
 func (s *Service) RebuildLikedLocked() {
 	s.initStateMapsLocked()
 	ids := s.buildLikedIDsLocked()
-	s.State.Sessions.Items["liked"] = ids
-	s.State.Offsets.Items["liked"] = s.initialOffset(len(ids))
+	s.State.Sessions[s.UserID].Items["liked"] = ids
+	s.State.Offsets[s.UserID].Items["liked"] = s.initialOffset(len(ids))
 }
 
 // ------------------------------------------------------------
@@ -180,7 +185,7 @@ func (s *Service) RebuildLikedLocked() {
 // Не берёт lock — вызывается под RLock/Lock.
 // Возвращает (ids, nextOffset, ok). ok=false, если сессии нет.
 func (s *Service) SessionBatch(playlistID string, offset, limit int) ([]string, int, bool) {
-	session, exists := s.State.Sessions.Items[playlistID]
+	session, exists := s.State.Sessions[s.UserID].Items[playlistID]
 	if !exists {
 		return nil, 0, false
 	}
@@ -197,7 +202,7 @@ func (s *Service) SessionBatch(playlistID string, offset, limit int) ([]string, 
 
 // SessionLen возвращает длину сессии (0, если нет).
 func (s *Service) SessionLen(playlistID string) int {
-	return len(s.State.Sessions.Items[playlistID])
+	return len(s.State.Sessions[s.UserID].Items[playlistID])
 }
 
 // ------------------------------------------------------------

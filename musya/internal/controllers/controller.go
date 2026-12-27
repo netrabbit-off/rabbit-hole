@@ -154,7 +154,7 @@ func (c *Controller) getPlaylistTracksHandler(w http.ResponseWriter, r *http.Req
 		return
 	}
 
-	session, exists := c.Service.State.Sessions.Items[id]
+	session, exists := c.Service.State.Sessions[c.Service.UserID].Items[id]
 	if !exists {
 		c.Service.MU.RUnlock()
 		http.Error(
@@ -201,7 +201,7 @@ func (c *Controller) nextPlaylistBatch(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	session, exists := c.Service.State.Sessions.Items[id]
+	session, exists := c.Service.State.Sessions[c.Service.UserID].Items[id]
 	if !exists {
 		c.Service.MU.Unlock()
 		http.Error(
@@ -212,7 +212,7 @@ func (c *Controller) nextPlaylistBatch(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	offset := c.Service.State.Offsets.Items[id]
+	offset := c.Service.State.Offsets[c.Service.UserID].Items[id]
 
 	if offset >= len(session) {
 		c.Service.MU.Unlock()
@@ -234,11 +234,11 @@ func (c *Controller) nextPlaylistBatch(w http.ResponseWriter, r *http.Request) {
 
 	ids := append([]string(nil), session[offset:end]...)
 
-	previousOffset := c.Service.State.Offsets.Items[id]
-	c.Service.State.Offsets.Items[id] = end
+	previousOffset := c.Service.State.Offsets[c.Service.UserID].Items[id]
+	c.Service.State.Offsets[c.Service.UserID].Items[id] = end
 
 	if err := services.SaveRecommendationState(c.Service.State); err != nil {
-		c.Service.State.Offsets.Items[id] = previousOffset
+		c.Service.State.Offsets[c.Service.UserID].Items[id] = previousOffset
 		c.Service.MU.Unlock()
 
 		log.Printf(
@@ -287,13 +287,13 @@ func (c *Controller) getSimilarTracks(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	feedbackCopy := make(map[string]string, len(c.Service.State.Feedback.Items))
-	for k, v := range c.Service.State.Feedback.Items {
+	feedbackCopy := make(map[string]string, len(c.Service.State.Feedback[c.Service.UserID].Items))
+	for k, v := range c.Service.State.Feedback[c.Service.UserID].Items {
 		feedbackCopy[k] = v
 	}
 
-	playbackCopy := make(map[string][]models.PlaybackRecord, len(c.Service.State.Playback.Items))
-	for k, v := range c.Service.State.Playback.Items {
+	playbackCopy := make(map[string][]models.PlaybackRecord, len(c.Service.State.Playback[c.Service.UserID].Items))
+	for k, v := range c.Service.State.Playback[c.Service.UserID].Items {
 		playbackCopy[k] = v
 	}
 
@@ -390,21 +390,21 @@ func (c *Controller) setFeedback(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	if c.Service.State.Feedback.Items == nil {
-		c.Service.State.Feedback.Items = make(map[string]string)
+	if c.Service.State.Feedback[c.Service.UserID].Items == nil {
+		c.Service.State.Feedback[c.Service.UserID] = models.FeedbackState{Items: make(map[string]string)}
 	}
 
-	oldValue, hadOldValue := c.Service.State.Feedback.Items[trackID]
+	oldValue, hadOldValue := c.Service.State.Feedback[c.Service.UserID].Items[trackID]
 
 	if req.Value == "none" {
-		delete(c.Service.State.Feedback.Items, trackID)
+		delete(c.Service.State.Feedback[c.Service.UserID].Items, trackID)
 	} else {
-		c.Service.State.Feedback.Items[trackID] = req.Value
+		c.Service.State.Feedback[c.Service.UserID].Items[trackID] = req.Value
 	}
 
 	// Пересобираем сессию liked, чтобы плейлист сразу отражал изменения.
 	likedIDs := make([]string, 0)
-	for id, v := range c.Service.State.Feedback.Items {
+	for id, v := range c.Service.State.Feedback[c.Service.UserID].Items {
 		if v == "like" {
 			if _, exists := c.Service.Tracks[id]; exists {
 				likedIDs = append(likedIDs, id)
@@ -413,25 +413,25 @@ func (c *Controller) setFeedback(w http.ResponseWriter, r *http.Request) {
 	}
 	sort.Strings(likedIDs)
 
-	if c.Service.State.Sessions.Items == nil {
-		c.Service.State.Sessions.Items = make(map[string][]string)
+	if c.Service.State.Sessions[c.Service.UserID].Items == nil {
+		c.Service.State.Sessions[c.Service.UserID] = models.SessionState{Items: make(map[string][]string)}
 	}
-	c.Service.State.Sessions.Items["liked"] = likedIDs
+	c.Service.State.Sessions[c.Service.UserID].Items["liked"] = likedIDs
 
-	if c.Service.State.Offsets.Items == nil {
-		c.Service.State.Offsets.Items = make(map[string]int)
+	if c.Service.State.Offsets[c.Service.UserID].Items == nil {
+		c.Service.State.Offsets[c.Service.UserID] = models.OffsetState{Items: make(map[string]int)}
 	}
 	if len(likedIDs) < c.Service.BatchSize {
-		c.Service.State.Offsets.Items["liked"] = len(likedIDs)
+		c.Service.State.Offsets[c.Service.UserID].Items["liked"] = len(likedIDs)
 	} else {
-		c.Service.State.Offsets.Items["liked"] = c.Service.BatchSize
+		c.Service.State.Offsets[c.Service.UserID].Items["liked"] = c.Service.BatchSize
 	}
 
 	if err := services.SaveRecommendationState(c.Service.State); err != nil {
 		if hadOldValue {
-			c.Service.State.Feedback.Items[trackID] = oldValue
+			c.Service.State.Feedback[c.Service.UserID].Items[trackID] = oldValue
 		} else {
-			delete(c.Service.State.Feedback.Items, trackID)
+			delete(c.Service.State.Feedback[c.Service.UserID].Items, trackID)
 		}
 
 		log.Printf(
@@ -505,17 +505,17 @@ func (c *Controller) playbackEvent(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	if c.Service.State.Playback.Items == nil {
-		c.Service.State.Playback.Items = make(map[string][]models.PlaybackRecord)
+	if c.Service.State.Playback[c.Service.UserID].Items == nil {
+		c.Service.State.Playback[c.Service.UserID] = models.PlaybackState{Items: make(map[string][]models.PlaybackRecord)}
 	}
 
 	previous := append(
 		[]models.PlaybackRecord(nil),
-		c.Service.State.Playback.Items[trackID]...,
+		c.Service.State.Playback[c.Service.UserID].Items[trackID]...,
 	)
 
-	c.Service.State.Playback.Items[trackID] = append(
-		c.Service.State.Playback.Items[trackID],
+	c.Service.State.Playback[c.Service.UserID].Items[trackID] = append(
+		c.Service.State.Playback[c.Service.UserID].Items[trackID],
 		models.PlaybackRecord{
 			Event: req.Event,
 			At:    time.Now(),
@@ -523,7 +523,7 @@ func (c *Controller) playbackEvent(w http.ResponseWriter, r *http.Request) {
 	)
 
 	if err := services.SaveRecommendationState(c.Service.State); err != nil {
-		c.Service.State.Playback.Items[trackID] = previous
+		c.Service.State.Playback[c.Service.UserID].Items[trackID] = previous
 
 		log.Printf(
 			"playback: save failed: track=%s event=%s error=%v",
@@ -546,7 +546,7 @@ func (c *Controller) playbackEvent(w http.ResponseWriter, r *http.Request) {
 		trackID,
 		req.Event,
 		req.PositionMs,
-		len(c.Service.State.Playback.Items[trackID]),
+		len(c.Service.State.Playback[c.Service.UserID].Items[trackID]),
 		time.Since(start),
 	)
 

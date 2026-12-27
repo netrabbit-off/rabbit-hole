@@ -22,8 +22,8 @@ type OffsetState struct {
 
 // RecommendationState — всё сохраняемое состояние рекомендательной системы.
 type RecommendationState struct {
-	Feedback FeedbackState `json:"feedback"`
-	Playback PlaybackState `json:"playback"`
-	Sessions SessionState  `json:"sessions"`
-	Offsets  OffsetState   `json:"offsets"`
+	Feedback map[string]FeedbackState `json:"feedback"`
+	Playback map[string]PlaybackState `json:"playback"`
+	Sessions map[string]SessionState  `json:"sessions"`
+	Offsets  map[string]OffsetState   `json:"offsets"`
 }
