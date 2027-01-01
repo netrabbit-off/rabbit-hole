@@ -9,6 +9,7 @@ import (
 	"time"
 
 	"github.com/netrabbit-off/rabbit-hole/internal/controllers"
+	"github.com/netrabbit-off/rabbit-hole/internal/repositories"
 	"github.com/netrabbit-off/rabbit-hole/internal/services"
 	"github.com/netrabbit-off/rabbit-hole/pkg/utils"
 )
@@ -23,6 +24,9 @@ func main() {
 
 		batchSize       = 50
 		maxJSONBodySize = 1 << 20 // 1 MB
+
+		DBPath              = "data/musya.db"
+		MaxPlaybackPerTrack = 50
 	)
 
 	log.SetFlags(log.Ldate | log.Ltime | log.Lmicroseconds)
@@ -42,7 +46,25 @@ func main() {
 
 	log.Printf("startup: music directory: %s", absoluteMusicDir)
 
-	service, err := services.NewService(serverURL, maxJSONBodySize, batchSize, userID)
+	// 1. Готовим директорию под БД (если нет).
+	if err := os.MkdirAll(filepath.Dir(DBPath), 0o755); err != nil {
+		log.Fatalf("startup: create data dir: %v", err)
+	}
+
+	// 2. Открываем репозиторий (SQLite, WAL, миграции).
+	repo, err := repositories.NewSQLiteStateRepository(DBPath, MaxPlaybackPerTrack)
+	if err != nil {
+		log.Fatalf("startup: init state repo: %v", err)
+	}
+	defer func() {
+		if err := repo.Close(); err != nil {
+			log.Printf("shutdown: close repo: %v", err)
+		}
+	}()
+
+	log.Printf("startup: state repository opened: path=%s", DBPath)
+
+	service, err := services.NewService(repo, serverURL, maxJSONBodySize, batchSize, userID)
 	controller := controllers.NewController(service)
 	if err != nil {
 		log.Fatalf("startup: cannot initialize Musya: %v", err)

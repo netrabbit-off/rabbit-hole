@@ -14,6 +14,7 @@ import (
 	"time"
 
 	"github.com/dhowden/tag"
+	"github.com/netrabbit-off/rabbit-hole/internal/repositories"
 	"github.com/netrabbit-off/rabbit-hole/pkg/models"
 	"github.com/netrabbit-off/rabbit-hole/pkg/utils"
 )
@@ -21,14 +22,17 @@ import (
 type Service struct {
 	MU sync.RWMutex
 
+	Repo repositories.StateRepository
+
 	Playlists map[string]models.Playlist
 	Tracks    map[string]models.Track
 	Artworks  map[string]models.Artwork
 
 	Recommender *Recommender
-	Sessions    map[string]models.SessionState
-	Offsets     map[string]models.OffsetState
 	State       models.RecommendationState
+
+	Sessions map[string]models.SessionState
+	Offsets  map[string]models.OffsetState
 
 	ServerURL       string
 	MaxJSONBodySize int64
@@ -40,7 +44,12 @@ type Service struct {
 // SERVER INITIALIZATION
 // ------------------------------------------------------------
 
-func NewService(serverURL string, maxJSONBodySize int64, batchSize int, userID string) (*Service, error) {
+func NewService(
+	repo repositories.StateRepository,
+	serverURL string, maxJSONBodySize int64,
+	batchSize int, userID string,
+) (*Service, error) {
+
 	start := time.Now()
 
 	log.Printf("server: initializing Musya")
@@ -55,15 +64,24 @@ func NewService(serverURL string, maxJSONBodySize int64, batchSize int, userID s
 		Tracks:    make(map[string]models.Track),
 		Artworks:  make(map[string]models.Artwork),
 
+		Repo: repo,
+
 		Recommender: recommender,
 		Sessions:    map[string]models.SessionState{},
 		Offsets:     map[string]models.OffsetState{},
-		State:       LoadRecommendationState(),
+		State: models.RecommendationState{
+			Feedback: make(map[string]models.FeedbackState),
+			Playback: make(map[string]models.PlaybackState),
+		},
 
 		ServerURL:       serverURL,
 		MaxJSONBodySize: maxJSONBodySize,
 		BatchSize:       batchSize,
 		UserID:          userID,
+	}
+
+	if err := s.loadPersistedState(); err != nil {
+		log.Printf("error: load persissted state: %v", err)
 	}
 
 	for id, audioTrack := range recommender.Tracks {
@@ -77,7 +95,6 @@ func NewService(serverURL string, maxJSONBodySize int64, batchSize int, userID s
 
 	s.loadArtworks()
 	s.buildPlaylists()
-	s.StartSessionLocked()
 
 	log.Printf(
 		"server: initialized: tracks=%d playlists=%d artworks=%d duration=%s",
@@ -88,6 +105,33 @@ func NewService(serverURL string, maxJSONBodySize int64, batchSize int, userID s
 	)
 
 	return s, nil
+}
+
+// State
+func (s *Service) loadPersistedState() error {
+	fb, err := s.Repo.LoadAllFeedback()
+	if err != nil {
+		return fmt.Errorf("load feedback: %w", err)
+	}
+
+	pb, err := s.Repo.LoadAllPlayback()
+	if err != nil {
+		return fmt.Errorf("load playback: %w", err)
+	}
+
+	for userID, items := range fb {
+		s.State.Feedback[userID] = models.FeedbackState{Items: items}
+	}
+	for userID, items := range pb {
+		s.State.Playback[userID] = models.PlaybackState{Items: items}
+	}
+
+	log.Printf(
+		"server: state loaded: users_feedback=%d users_playback=%d",
+		len(fb), len(pb),
+	)
+
+	return nil
 }
 
 // ------------------------------------------------------------

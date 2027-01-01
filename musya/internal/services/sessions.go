@@ -116,9 +116,6 @@ func (s *Service) StartSessionLocked() {
 	}
 
 	if added > 0 {
-		if err := SaveRecommendationState(s.State); err != nil {
-			log.Printf("playlists: failed to save session: %v", err)
-		}
 		log.Printf(
 			"playlists: sessions added: added=%d total=%d duration=%s",
 			added, len(s.Sessions[s.UserID].Items), time.Since(start),
@@ -132,7 +129,6 @@ func (s *Service) StartSessionLocked() {
 }
 
 // ResetSessionsLocked полностью пересоздаёт сессии и сбрасывает offsets.
-// ResetSessionsLocked полностью пересоздаёт сессии и сбрасывает offsets.
 func (s *Service) ResetSessionsLocked() {
 	start := time.Now()
 
@@ -145,10 +141,6 @@ func (s *Service) ResetSessionsLocked() {
 
 	for playlistID := range s.Playlists {
 		s.EnsureSessionLocked(playlistID)
-	}
-
-	if err := SaveRecommendationState(s.State); err != nil {
-		log.Printf("playlists: failed to save session: %v", err)
 	}
 
 	log.Printf(
