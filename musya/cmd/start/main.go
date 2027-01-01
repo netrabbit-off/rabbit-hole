@@ -18,7 +18,7 @@ func main() {
 
 	const (
 		port      = ":8090"
-		serverURL = "http://10.242.32.63:8090"
+		serverURL = "http://127.0.0.1:8090"
 		userID    = "demo-user"
 
 		batchSize       = 50

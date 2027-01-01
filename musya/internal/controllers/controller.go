@@ -13,6 +13,7 @@ import (
 
 	"github.com/go-chi/chi/v5"
 	"github.com/go-chi/chi/v5/middleware"
+	"github.com/go-chi/cors"
 	"github.com/netrabbit-off/rabbit-hole/internal/middlewares"
 	"github.com/netrabbit-off/rabbit-hole/internal/services"
 	"github.com/netrabbit-off/rabbit-hole/pkg/models"
@@ -37,6 +38,14 @@ func NewController(service *services.Service) *Controller {
 
 func (c *Controller) Routes() http.Handler {
 	r := chi.NewRouter()
+
+	r.Use(cors.Handler(cors.Options{
+		AllowedOrigins:   []string{"*"},
+		AllowedMethods:   []string{"GET", "POST", "PUT", "DELETE", "OPTIONS"},
+		AllowedHeaders:   []string{"Accept", "Content-Type"},
+		AllowCredentials: false,
+		MaxAge:           300,
+	}))
 
 	r.Use(middleware.RequestID)
 	r.Use(middleware.RealIP)
