@@ -68,6 +68,7 @@ func (c *Controller) Routes() http.Handler {
 	r.Get("/v1/artwork/{id}", c.getArtwork)
 
 	r.Get("/v1/me/feedback", c.GetFeedback)
+
 	return r
 }
 
@@ -164,7 +165,7 @@ func (c *Controller) getPlaylistTracksHandler(w http.ResponseWriter, r *http.Req
 		return
 	}
 
-	session, exists := c.Service.State.Sessions[c.Service.UserID].Items[id]
+	session, exists := c.Service.Sessions[c.Service.UserID].Items[id]
 	if !exists {
 		c.Service.MU.RUnlock()
 		http.Error(
@@ -211,7 +212,7 @@ func (c *Controller) nextPlaylistBatch(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	session, exists := c.Service.State.Sessions[c.Service.UserID].Items[id]
+	session, exists := c.Service.Sessions[c.Service.UserID].Items[id]
 	if !exists {
 		c.Service.MU.Unlock()
 		http.Error(
@@ -222,7 +223,7 @@ func (c *Controller) nextPlaylistBatch(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	offset := c.Service.State.Offsets[c.Service.UserID].Items[id]
+	offset := c.Service.Offsets[c.Service.UserID].Items[id]
 
 	if offset >= len(session) {
 		c.Service.MU.Unlock()
@@ -244,11 +245,11 @@ func (c *Controller) nextPlaylistBatch(w http.ResponseWriter, r *http.Request) {
 
 	ids := append([]string(nil), session[offset:end]...)
 
-	previousOffset := c.Service.State.Offsets[c.Service.UserID].Items[id]
-	c.Service.State.Offsets[c.Service.UserID].Items[id] = end
+	previousOffset := c.Service.Offsets[c.Service.UserID].Items[id]
+	c.Service.Offsets[c.Service.UserID].Items[id] = end
 
 	if err := services.SaveRecommendationState(c.Service.State); err != nil {
-		c.Service.State.Offsets[c.Service.UserID].Items[id] = previousOffset
+		c.Service.Offsets[c.Service.UserID].Items[id] = previousOffset
 		c.Service.MU.Unlock()
 
 		log.Printf(
@@ -423,18 +424,18 @@ func (c *Controller) setFeedback(w http.ResponseWriter, r *http.Request) {
 	}
 	sort.Strings(likedIDs)
 
-	if c.Service.State.Sessions[c.Service.UserID].Items == nil {
-		c.Service.State.Sessions[c.Service.UserID] = models.SessionState{Items: make(map[string][]string)}
+	if c.Service.Sessions[c.Service.UserID].Items == nil {
+		c.Service.Sessions[c.Service.UserID] = models.SessionState{Items: make(map[string][]string)}
 	}
-	c.Service.State.Sessions[c.Service.UserID].Items["liked"] = likedIDs
+	c.Service.Sessions[c.Service.UserID].Items["liked"] = likedIDs
 
-	if c.Service.State.Offsets[c.Service.UserID].Items == nil {
-		c.Service.State.Offsets[c.Service.UserID] = models.OffsetState{Items: make(map[string]int)}
+	if c.Service.Offsets[c.Service.UserID].Items == nil {
+		c.Service.Offsets[c.Service.UserID] = models.OffsetState{Items: make(map[string]int)}
 	}
 	if len(likedIDs) < c.Service.BatchSize {
-		c.Service.State.Offsets[c.Service.UserID].Items["liked"] = len(likedIDs)
+		c.Service.Offsets[c.Service.UserID].Items["liked"] = len(likedIDs)
 	} else {
-		c.Service.State.Offsets[c.Service.UserID].Items["liked"] = c.Service.BatchSize
+		c.Service.Offsets[c.Service.UserID].Items["liked"] = c.Service.BatchSize
 	}
 
 	if err := services.SaveRecommendationState(c.Service.State); err != nil {

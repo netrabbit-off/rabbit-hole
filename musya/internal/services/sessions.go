@@ -70,23 +70,23 @@ func clusterIDFromPlaylist(playlistID string) (int, error) {
 
 // initStateMapsLocked гарантирует, что карты Sessions и Offsets не nil.
 func (s *Service) initStateMapsLocked() {
-	if s.State.Sessions[s.UserID].Items == nil {
-		s.State.Sessions[s.UserID] = models.SessionState{Items: map[string][]string{}}
+	if s.Sessions[s.UserID].Items == nil {
+		s.Sessions[s.UserID] = models.SessionState{Items: map[string][]string{}}
 	}
-	if s.State.Offsets[s.UserID].Items == nil {
-		s.State.Offsets[s.UserID] = models.OffsetState{Items: map[string]int{}}
+	if s.Offsets[s.UserID].Items == nil {
+		s.Offsets[s.UserID] = models.OffsetState{Items: map[string]int{}}
 	}
 }
 
 // EnsureSessionLocked создаёт сессию для одного плейлиста, если её ещё нет.
 // Возвращает true, если сессия была создана.
 func (s *Service) EnsureSessionLocked(playlistID string) bool {
-	if _, exists := s.State.Sessions[s.UserID].Items[playlistID]; exists {
+	if _, exists := s.Sessions[s.UserID].Items[playlistID]; exists {
 		return false
 	}
 	ids := s.buildSessionLocked(playlistID)
-	s.State.Sessions[s.UserID].Items[playlistID] = ids
-	s.State.Offsets[s.UserID].Items[playlistID] = s.initialOffset(len(ids))
+	s.Sessions[s.UserID].Items[playlistID] = ids
+	s.Offsets[s.UserID].Items[playlistID] = s.initialOffset(len(ids))
 	return true
 }
 
@@ -103,7 +103,7 @@ func (s *Service) StartSessionLocked() {
 	start := time.Now()
 	s.initStateMapsLocked()
 
-	if len(s.State.Sessions[s.UserID].Items) == 0 {
+	if len(s.Sessions[s.UserID].Items) == 0 {
 		s.ResetSessionsLocked()
 		return
 	}
@@ -121,12 +121,12 @@ func (s *Service) StartSessionLocked() {
 		}
 		log.Printf(
 			"playlists: sessions added: added=%d total=%d duration=%s",
-			added, len(s.State.Sessions[s.UserID].Items), time.Since(start),
+			added, len(s.Sessions[s.UserID].Items), time.Since(start),
 		)
 	} else {
 		log.Printf(
 			"playlists: session already initialized: playlists=%d duration=%s",
-			len(s.State.Sessions[s.UserID].Items), time.Since(start),
+			len(s.Sessions[s.UserID].Items), time.Since(start),
 		)
 	}
 }
@@ -136,10 +136,10 @@ func (s *Service) StartSessionLocked() {
 func (s *Service) ResetSessionsLocked() {
 	start := time.Now()
 
-	s.State.Sessions[s.UserID] = models.SessionState{
+	s.Sessions[s.UserID] = models.SessionState{
 		Items: make(map[string][]string),
 	}
-	s.State.Offsets[s.UserID] = models.OffsetState{
+	s.Offsets[s.UserID] = models.OffsetState{
 		Items: make(map[string]int),
 	}
 
@@ -153,18 +153,18 @@ func (s *Service) ResetSessionsLocked() {
 
 	log.Printf(
 		"playlists: session generated: playlists=%d feedback=%d playback_tracks=%d duration=%s",
-		len(s.State.Sessions[s.UserID].Items),
+		len(s.Sessions[s.UserID].Items),
 		len(s.State.Feedback[s.UserID].Items),
 		len(s.State.Playback[s.UserID].Items),
 		time.Since(start),
 	)
 
-	for id, tracks := range s.State.Sessions[s.UserID].Items {
+	for id, tracks := range s.Sessions[s.UserID].Items {
 		log.Printf(
 			"playlists: session: id=%s tracks=%d initial_offset=%d",
 			id,
 			len(tracks),
-			s.State.Offsets[s.UserID].Items[id],
+			s.Offsets[s.UserID].Items[id],
 		)
 	}
 }
@@ -173,8 +173,8 @@ func (s *Service) ResetSessionsLocked() {
 func (s *Service) RebuildLikedLocked() {
 	s.initStateMapsLocked()
 	ids := s.buildLikedIDsLocked()
-	s.State.Sessions[s.UserID].Items["liked"] = ids
-	s.State.Offsets[s.UserID].Items["liked"] = s.initialOffset(len(ids))
+	s.Sessions[s.UserID].Items["liked"] = ids
+	s.Offsets[s.UserID].Items["liked"] = s.initialOffset(len(ids))
 }
 
 // ------------------------------------------------------------
@@ -185,7 +185,7 @@ func (s *Service) RebuildLikedLocked() {
 // Не берёт lock — вызывается под RLock/Lock.
 // Возвращает (ids, nextOffset, ok). ok=false, если сессии нет.
 func (s *Service) SessionBatch(playlistID string, offset, limit int) ([]string, int, bool) {
-	session, exists := s.State.Sessions[s.UserID].Items[playlistID]
+	session, exists := s.Sessions[s.UserID].Items[playlistID]
 	if !exists {
 		return nil, 0, false
 	}
@@ -202,7 +202,7 @@ func (s *Service) SessionBatch(playlistID string, offset, limit int) ([]string, 
 
 // SessionLen возвращает длину сессии (0, если нет).
 func (s *Service) SessionLen(playlistID string) int {
-	return len(s.State.Sessions[s.UserID].Items[playlistID])
+	return len(s.Sessions[s.UserID].Items[playlistID])
 }
 
 // ------------------------------------------------------------

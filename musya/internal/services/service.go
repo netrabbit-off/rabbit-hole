@@ -26,6 +26,8 @@ type Service struct {
 	Artworks  map[string]models.Artwork
 
 	Recommender *Recommender
+	Sessions    map[string]models.SessionState
+	Offsets     map[string]models.OffsetState
 	State       models.RecommendationState
 
 	ServerURL       string
@@ -49,10 +51,13 @@ func NewService(serverURL string, maxJSONBodySize int64, batchSize int, userID s
 	}
 
 	s := &Service{
-		Playlists:   make(map[string]models.Playlist),
-		Tracks:      make(map[string]models.Track),
-		Artworks:    make(map[string]models.Artwork),
+		Playlists: make(map[string]models.Playlist),
+		Tracks:    make(map[string]models.Track),
+		Artworks:  make(map[string]models.Artwork),
+
 		Recommender: recommender,
+		Sessions:    map[string]models.SessionState{},
+		Offsets:     map[string]models.OffsetState{},
 		State:       LoadRecommendationState(),
 
 		ServerURL:       serverURL,
@@ -72,6 +77,7 @@ func NewService(serverURL string, maxJSONBodySize int64, batchSize int, userID s
 
 	s.loadArtworks()
 	s.buildPlaylists()
+	s.StartSessionLocked()
 
 	log.Printf(
 		"server: initialized: tracks=%d playlists=%d artworks=%d duration=%s",

@@ -24,6 +24,4 @@ type OffsetState struct {
 type RecommendationState struct {
 	Feedback map[string]FeedbackState `json:"feedback"`
 	Playback map[string]PlaybackState `json:"playback"`
-	Sessions map[string]SessionState  `json:"sessions"`
-	Offsets  map[string]OffsetState   `json:"offsets"`
 }
